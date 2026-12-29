@@ -1,8 +1,8 @@
-# Dify Enterprise Legacy · Helm
+# Dify Enterprise · Helm
 
 **English** · [简体中文](README.zh-CN.md)
 
-Use this Helm chart to deploy and configure Dify Enterprise Legacy on Kubernetes.
+Use this Helm chart to deploy and configure Dify Enterprise on Kubernetes.
 
 ## License and permitted uses
 
@@ -70,4 +70,4 @@ resources:
 
 ## Related repositories
 
-[Enterprise](https://github.com/langgenius/dify-enterprise-legacy-public) · [RBAC](https://github.com/langgenius/dify-rbac-legacy-public) · [Docker Compose](https://github.com/langgenius/dify-enterprise-legacy-docker-compose-public)
+[Enterprise](https://github.com/langgenius/dify-enterprise-public) · [RBAC](https://github.com/langgenius/dify-rbac-public) · [Docker Compose](https://github.com/langgenius/dify-enterprise-docker-compose-public)

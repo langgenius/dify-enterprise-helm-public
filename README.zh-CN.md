@@ -1,8 +1,8 @@
-# Dify Enterprise Legacy · Helm
+# Dify Enterprise · Helm
 
 [English](README.md) · **简体中文**
 
-使用本仓库的 Helm Chart 在 Kubernetes 上部署和配置旧版 Dify 企业版。
+使用本仓库的 Helm Chart 在 Kubernetes 上部署和配置 Dify 企业版。
 
 ## 许可与用途限制
 
@@ -70,4 +70,4 @@ resources:
 
 ## 相关仓库
 
-[企业版主仓库](https://github.com/langgenius/dify-enterprise-legacy-public) · [权限服务](https://github.com/langgenius/dify-rbac-legacy-public) · [Docker Compose](https://github.com/langgenius/dify-enterprise-legacy-docker-compose-public)
+[企业版主仓库](https://github.com/langgenius/dify-enterprise-public) · [权限服务](https://github.com/langgenius/dify-rbac-public) · [Docker Compose](https://github.com/langgenius/dify-enterprise-docker-compose-public)
