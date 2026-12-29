@@ -1,0 +1,332 @@
+suite: KnowledgeFS BullMQ
+release:
+  name: dify
+  namespace: production
+templates:
+  - "**/*.yaml"
+set:
+  knowledgeFs.enabled: true
+  knowledgeFs.image.tag: release-under-test
+  knowledgeFs.capability.signingKid: kid
+  knowledgeFs.capability.signingPrivateKey: test-private-key
+  knowledgeFs.capability.publicJwks: '{"keys":[]}'
+  knowledgeFs.durableDeletionHmacKey: test-hmac
+
+tests:
+  - it: starts all five independent Node worker roles without exposing HTTP or Dify signing keys
+    template: knowledge-fs/native-workers.yaml
+    asserts:
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: langgenius/dify-ee-knowledge-fs:release-under-test
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [node, worker.mjs]
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: [node, worker-health.mjs]
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 45
+      - notExists:
+          path: spec.template.spec.containers[0].ports
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - notEqual:
+          path: spec.template.metadata.labels.app
+          value: dify-knowledge-fs
+      - notContains:
+          path: &env spec.template.spec.containers[0].env
+          content: {name: KNOWLEDGE_FS_CAPABILITY_V2_PRIVATE_KEY_PEM}
+          any: true
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: document}
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-document-worker}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: source}
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-source-worker}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: research}
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-research-worker}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: maintenance}
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-maintenance-worker}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: dispatch}
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-dispatch-worker}
+
+  - it: shares the queue namespace and runtime clients across the API and workers
+    templates: &runtimes
+      - knowledge-fs/deployment.yaml
+      - knowledge-fs/native-workers.yaml
+    set:
+      global.customCA.enabled: true
+      global.customCA.existingSecret: corp-ca
+      knowledgeFs.extraEnv:
+        - {name: QDRANT_URL, value: https://qdrant.example}
+    asserts:
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_BACKGROUND_EXECUTION, value: worker}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_QUEUE_REDIS_URL, valueFrom: {secretKeyRef: {name: dify-knowledge-fs-secret, key: KNOWLEDGE_QUEUE_REDIS_URL}}}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_QUEUE_PREFIX, value: kfs-dify-e9403907b3d09371}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_PRIORITY_DOCUMENT_QUEUE, value: "off"}
+      - contains:
+          path: *env
+          content: {name: DATABASE_URL, valueFrom: {secretKeyRef: {name: dify-knowledge-fs-secret, key: DATABASE_URL}}}
+      - contains:
+          path: *env
+          content: {name: NODE_EXTRA_CA_CERTS, value: /var/run/knowledge-fs-ca/ca.crt}
+      - contains:
+          path: *env
+          content: {name: QDRANT_URL, value: https://qdrant.example}
+      - contains:
+          path: *env
+          content: {name: QDRANT_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: QDRANT_API_KEY}}}
+
+  - it: enables priority delivery on every publisher together with its dedicated consumer
+    templates: *runtimes
+    set:
+      knowledgeFs.nativeWorkers.roles.priorityDocument.replicas: 1
+      knowledgeFs.queue.prefix: production_kfs
+    asserts:
+      - hasDocuments:
+          count: 6
+        template: knowledge-fs/native-workers.yaml
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_PRIORITY_DOCUMENT_QUEUE, value: "on"}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_QUEUE_PREFIX, value: production_kfs}
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_ROLE, value: priority-document}
+        template: knowledge-fs/native-workers.yaml
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-priority-document-worker}
+
+  - it: applies per-role capacity and resource overrides while inheriting common resources
+    template: knowledge-fs/native-workers.yaml
+    set:
+      knowledgeFs.resources.requests.cpu: 100m
+      knowledgeFs.nativeWorkers.roles.document.resources.requests.cpu: 500m
+      knowledgeFs.nativeWorkers.roles.document.replicas: 2
+      knowledgeFs.nativeWorkers.roles.document.concurrency: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+        documentSelector: &document {path: metadata.name, value: dify-knowledge-fs-document-worker}
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: 500m
+        documentSelector: *document
+      - contains:
+          path: *env
+          content: {name: KNOWLEDGE_WORKER_CONCURRENCY, value: "3"}
+        documentSelector: *document
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: 100m
+        documentSelector: {path: metadata.name, value: dify-knowledge-fs-source-worker}
+
+  - it: uses the main TLS Redis database with URL-encoded credentials
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: redis.internal
+      externalRedis.port: 6380
+      externalRedis.db: 4
+      externalRedis.useSSL: true
+      externalRedis.username: "ops bot"
+      externalRedis.password: "a@/ b+#"
+      externalRedis.eventBus.url: redis://eventbus:6379/7
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+          decodeBase64: true
+          value: rediss://ops%20bot:a%40%2F%20b%2B%23@redis.internal:6380/4
+
+  - it: uses the bundled Redis service and its password and port
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.master.service.ports.redis: 6384
+      redis.global.redis.password: "a@ b"
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+          decodeBase64: true
+          value: redis://:a%40%20b@dify-redis-master:6384/0
+
+  - it: lets the external secret store encode the main Redis password
+    template: knowledge-fs/secret-ext.yaml
+    set:
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: vault
+      externalRedis.username: "ops bot"
+      externalRedis.host: redis.internal
+    asserts:
+      - equal:
+          path: spec.target.template.data.KNOWLEDGE_QUEUE_REDIS_URL
+          value: 'redis://ops%20bot:{{ index . "externalRedis.password" | default "" | urlquery | replace "+" "%20" }}@redis.internal:6379/0'
+
+  - it: disallows Sentinel addresses as direct BullMQ endpoints
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.sentinel.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS cannot use Redis Sentinel directly. Set knowledgeFs.queue.existingSecret to a Secret with a standalone Redis URL
+
+  - it: accepts an operator-provided queue URL without duplicating it in the KFS Secret
+    templates:
+      - knowledge-fs/deployment.yaml
+      - knowledge-fs/native-workers.yaml
+      - knowledge-fs/secret.yaml
+    set:
+      externalRedis.sentinel.enabled: true
+      knowledgeFs.queue.existingSecret: queue-url
+    asserts:
+      - notExists:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+        template: knowledge-fs/secret.yaml
+      - contains:
+          path: *env
+          content: &redisRef {name: KNOWLEDGE_QUEUE_REDIS_URL, valueFrom: {secretKeyRef: {name: queue-url, key: KNOWLEDGE_QUEUE_REDIS_URL}}}
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: *redisRef
+        template: knowledge-fs/native-workers.yaml
+
+  - it: fails before rollout when a required queue has no consumer
+    template: knowledge-fs/native-workers.yaml
+    set:
+      knowledgeFs.nativeWorkers.roles.source.replicas: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: Invalid knowledgeFs.nativeWorkers.roles.source.replicas. Only priorityDocument may be zero
+
+  - it: protects the execution mode against extraEnv overrides
+    template: knowledge-fs/native-workers.yaml
+    set:
+      knowledgeFs.extraEnv:
+        - {name: DIFY_ROOT_KNOWLEDGE_BACKGROUND_EXECUTION_OVERRIDE, value: celery}
+    asserts:
+      - failedTemplate:
+          errorMessage: knowledgeFs.extraEnv must not set DIFY_ROOT_KNOWLEDGE_BACKGROUND_EXECUTION_OVERRIDE because the chart manages the BullMQ topology
+
+  - it: rejects more engines than a Pod can support
+    template: knowledge-fs/native-workers.yaml
+    set:
+      knowledgeFs.nativeWorkers.roles.document.concurrency: 6
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS document requires at least two database connections per concurrent engine
+
+  - it: accounts for the API pool and all worker replicas in the connection budget
+    template: knowledge-fs/native-workers.yaml
+    set:
+      knowledgeFs.extraEnv:
+        - {name: POSTGRES_POOL_MAX, value: "12"}
+      knowledgeFs.nativeWorkers.roles.document.replicas: 3
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS reserves 82 connections, exceeding knowledgeFs.databaseConnectionBudget (80)
+
+  - it: rejects Redis hosts that could change the URL authority
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: unexpected.example@redis.internal/path
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS requires a Redis host without URL components
+
+  - it: rejects invalid Redis ports
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.port: 65536
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS requires a Redis port from 1 to 65535
+
+  - it: rejects negative Redis database numbers
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.db: -1
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS requires a non-negative Redis database number
+
+  - it: leaves the migration and control worker Secrets free of queue credentials
+    templates:
+      - knowledge-fs/migrate-secret.yaml
+      - worker/worker-secret.yaml
+      - api/api-secret.yaml
+    asserts:
+      - notExists:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+
+  - it: enables the bundled Redis client label on API and workers
+    templates: *runtimes
+    set:
+      redis.enabled: true
+      redis.networkPolicy.enabled: true
+      redis.networkPolicy.allowExternal: false
+      externalRedis.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["dify-redis-client"]
+          value: "true"
+
+  - it: brackets an unwrapped IPv6 address with one compressed segment
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: "2001:db8::42"
+      externalRedis.password: "r+"
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+          decodeBase64: true
+          value: "redis://:r%2B@[2001:db8::42]:6379/0"
+
+  - it: preserves a fully expanded and bracketed IPv6 endpoint
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: "[2001:db8:0:0:0:0:0:1]"
+      externalRedis.password: ""
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_QUEUE_REDIS_URL
+          decodeBase64: true
+          value: "redis://[2001:db8:0:0:0:0:0:1]:6379/0"
+
+  - it: rejects uncompressed IPv6 addresses with missing segments
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: "1234:abcd:0000"
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS requires a valid IPv6 address without a port
+
+  - it: rejects IPv6 addresses with repeated compression
+    template: knowledge-fs/secret.yaml
+    set:
+      externalRedis.host: "2001::abcd::1"
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS requires a valid IPv6 address without a port

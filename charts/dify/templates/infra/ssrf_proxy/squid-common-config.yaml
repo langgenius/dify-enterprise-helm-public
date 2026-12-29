@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-squid-common-config
+data:
+  common.conf: |
+{{ .Values.squidCommonConf | indent 4 }}

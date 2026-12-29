@@ -1,0 +1,172 @@
+{{- if and .Values.sandboxGateway.enabled .Values.sandboxGateway.provision.managedByHelm }}
+{{- $ns := .Values.sandboxGateway.namespace | default .Release.Namespace }}
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ .Values.sandboxGateway.defaultTemplate }}
+  namespace: {{ $ns }}
+  labels:
+{{ include "dify.labels" . | indent 4 }}
+spec:
+  podTemplate:
+    spec:
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml .Values.imagePullSecrets | nindent 8 }}
+      {{- end }}
+      {{- if include "dify.customCA.enabled" . }}
+      initContainers:
+      {{ include "dify.customCA.initContainer" . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: sandbox
+          image: "{{ .Values.agentRuntime.image.repository }}:{{ default .Chart.AppVersion .Values.agentRuntime.image.tag }}"
+          workingDir: /workspace
+          ports:
+            - containerPort: 5004
+          env:
+            - name: DIFY_AGENT_STUB_DRIVE_BASE
+              value: "/mnt/drive"
+            - name: UV_TOOL_DIR
+              value: "/opt/dify-agent-tools/envs"
+            - name: UV_TOOL_BIN_DIR
+              value: "/opt/dify-agent-tools/bin"
+            - name: HTTP_PROXY
+              value: "http://{{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy-svc.{{ $.Release.Namespace }}.svc:3128"
+            - name: HTTPS_PROXY
+              value: "http://{{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy-svc.{{ $.Release.Namespace }}.svc:3128"
+            - name: NO_PROXY
+              value: "localhost,127.0.0.1"
+            - name: SHELLCTL_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-sandbox-runtime-auth" (include "dify.fullname" .) | quote }}
+                  key: SHELLCTL_AUTH_TOKEN
+            {{- range .Values.sandboxGateway.provision.extraEnv }}
+            - name: {{ .name }}
+              value: {{ .value | quote }}
+            {{- end }}
+          {{- with .Values.sandboxGateway.provision.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if include "dify.customCA.enabled" . }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "dify.customCA.configName" . }}
+          volumeMounts:
+          {{ include "dify.customCA.volumeMount" . | nindent 10 }}
+          {{- end }}
+          resources:
+            {{- if or .Values.sandboxGateway.provision.requestsCpu .Values.sandboxGateway.provision.requestsMemory .Values.sandboxGateway.provision.requestsEphemeralStorage }}
+            requests:
+              {{- if .Values.sandboxGateway.provision.requestsCpu }}
+              cpu: {{ .Values.sandboxGateway.provision.requestsCpu | quote }}
+              {{- end }}
+              {{- if .Values.sandboxGateway.provision.requestsMemory }}
+              memory: {{ .Values.sandboxGateway.provision.requestsMemory | quote }}
+              {{- end }}
+              {{- if .Values.sandboxGateway.provision.requestsEphemeralStorage }}
+              ephemeral-storage: {{ .Values.sandboxGateway.provision.requestsEphemeralStorage | quote }}
+              {{- end }}
+            {{- end }}
+            {{- if or .Values.sandboxGateway.provision.limitsCpu .Values.sandboxGateway.provision.limitsMemory .Values.sandboxGateway.provision.limitsEphemeralStorage }}
+            limits:
+              {{- if .Values.sandboxGateway.provision.limitsCpu }}
+              cpu: {{ .Values.sandboxGateway.provision.limitsCpu | quote }}
+              {{- end }}
+              {{- if .Values.sandboxGateway.provision.limitsMemory }}
+              memory: {{ .Values.sandboxGateway.provision.limitsMemory | quote }}
+              {{- end }}
+              {{- if .Values.sandboxGateway.provision.limitsEphemeralStorage }}
+              ephemeral-storage: {{ .Values.sandboxGateway.provision.limitsEphemeralStorage | quote }}
+              {{- end }}
+            {{- end }}
+      {{- with .Values.sandboxGateway.provision.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.sandboxGateway.provision.dnsPolicy }}
+      dnsPolicy: {{ .Values.sandboxGateway.provision.dnsPolicy }}
+      {{- end }}
+      {{- if include "dify.customCA.enabled" . }}
+      volumes:
+      {{ include "dify.customCA.volume" . | nindent 6 }}
+      {{- end }}
+  {{- with .Values.sandboxGateway.provision.volumeClaimTemplates }}
+  volumeClaimTemplates:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.sandboxGateway.provision.networkPolicy }}
+  networkPolicyManagement: {{ .management | default "Managed" }}
+  {{- if .enabled }}
+  networkPolicy:
+    egress:
+      # Allow DNS resolution
+      - ports:
+          - port: 53
+            protocol: UDP
+          - port: 53
+            protocol: TCP
+        to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+            podSelector:
+              matchExpressions:
+                - key: k8s-app
+                  operator: In
+                  values: ["kube-dns", "coredns"]
+      # Allow access to agent-backend
+      - ports:
+          - port: 5050
+            protocol: TCP
+        to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+            podSelector:
+              matchLabels:
+                app: {{ template "dify.fullname" $ }}-agent-backend
+      # Allow access to sandbox SSRF proxy (sandbox cannot reach dify-api directly)
+      - ports:
+          - port: 3128
+            protocol: TCP
+        to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+            podSelector:
+              matchLabels:
+                app: {{ template "dify.fullname" $ }}-agent-sandbox-ssrf-proxy
+      {{- if .allowExternalEgress }}
+      # Allow external internet (non-RFC1918)
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except:
+                - 10.0.0.0/8
+                - 172.16.0.0/12
+                - 192.168.0.0/16
+      {{- end }}
+      {{- with .extraEgressRules }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+    ingress:
+      # Only sandbox-gateway can reach the sandbox runtime port
+      - ports:
+          - port: 5004
+            protocol: TCP
+        from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+            podSelector:
+              matchLabels:
+                app: {{ template "dify.fullname" $ }}-sandbox-gateway
+      {{- with .extraIngressRules }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+  {{- end }}
+  {{- end }}
+{{- end }}

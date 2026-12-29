@@ -1,0 +1,163 @@
+suite: Sandbox runtime auth
+release:
+  name: my-release
+  namespace: default
+templates:
+  - sandbox-gateway/sandbox-gateway-deployment.yaml
+  - sandbox-gateway/sandbox-template.yaml
+  - sandbox-gateway/sandbox-runtime-auth-secret.yaml
+  - sandbox-gateway/sandbox-runtime-auth-secret-ext.yaml
+  # Rendered only to satisfy the checksum annotations on the deployment.
+  - sandbox-gateway/sandbox-gateway-config.yaml
+  - sandbox-gateway/sandbox-gateway-secret.yaml
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+  - shared/storage/storage-config.yaml
+  - shared/storage/storage-secret.yaml
+
+tests:
+  - it: should render no runtime auth secret when the gateway is disabled
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should point the gateway at the managed runtime auth secret
+    templates:
+      - sandbox-gateway/sandbox-gateway-deployment.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.runtimeAuth.token: unit-token
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_RUNTIME_AUTH_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: my-release-dify-sandbox-runtime-auth
+                key: SHELLCTL_AUTH_TOKEN
+
+  - it: should point the managed SandboxTemplate at the managed runtime auth secret
+    templates:
+      - sandbox-gateway/sandbox-template.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.runtimeAuth.token: unit-token
+    asserts:
+      - contains:
+          path: spec.podTemplate.spec.containers[0].env
+          content:
+            name: SHELLCTL_AUTH_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: my-release-dify-sandbox-runtime-auth
+                key: SHELLCTL_AUTH_TOKEN
+
+  - it: should render the runtime auth secret into both namespaces when they differ
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.namespace: sandboxes
+      sandboxGateway.runtimeAuth.token: unit-token
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: metadata.namespace
+          value: default
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: my-release-dify-sandbox-runtime-auth
+      - documentIndex: 0
+        equal:
+          path: data.SHELLCTL_AUTH_TOKEN
+          value: dW5pdC10b2tlbg==
+      - documentIndex: 1
+        equal:
+          path: metadata.namespace
+          value: sandboxes
+      - documentIndex: 1
+        equal:
+          path: metadata.name
+          value: my-release-dify-sandbox-runtime-auth
+      - documentIndex: 1
+        equal:
+          path: data.SHELLCTL_AUTH_TOKEN
+          value: dW5pdC10b2tlbg==
+
+  - it: should refuse to enable runtime auth with the placeholder token
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret.yaml
+    set:
+      sandboxGateway.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: replace sandboxGateway.runtimeAuth.token before enabling sandbox runtime auth
+
+  - it: should render an ExternalSecret when global external secrets are enabled
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret-ext.yaml
+    set:
+      sandboxGateway.enabled: true
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: test-store
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: spec.secretStoreRef.name
+          value: test-store
+      - matchRegex:
+          path: spec.target.template.data.SHELLCTL_AUTH_TOKEN
+          pattern: sandboxGateway[.]runtimeAuth[.]token
+
+  - it: should not render a Secret in external-secret mode
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret.yaml
+    set:
+      sandboxGateway.enabled: true
+      global.externalSecret.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should not render an ExternalSecret in ordinary mode
+    templates:
+      - sandbox-gateway/sandbox-runtime-auth-secret-ext.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.runtimeAuth.token: unit-token
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render the shared runtime connection block
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.runtimeAuth.token: unit-token
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "runtime:\\n\\s+port: 5004\\n\\s+auth_token: \\$\\{SANDBOX_RUNTIME_AUTH_TOKEN:\\}"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: runtime_(port|auth_token)
+
+  - it: should honor a custom runtimePort
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.enabled: true
+      sandboxGateway.runtimeAuth.token: unit-token
+      sandboxGateway.runtimePort: 6004
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "port: 6004"

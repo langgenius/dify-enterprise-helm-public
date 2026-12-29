@@ -1,0 +1,21 @@
+# Optional overlay for a fresh bundled Weaviate deployment.
+# Merge with the site's KnowledgeFS and Weaviate authentication values.
+# Check the supported upgrade path before reusing an existing data volume.
+vectorDB:
+  useExternal: false
+weaviate:
+  enabled: true
+  image:
+    registry: cr.weaviate.io
+    tag: "1.39.13"
+  service:
+    type: ClusterIP
+  # In this image GSE resolves its Chinese dictionary relative to the process directory.
+  # Keep the chart's original arguments, including the Weaviate config file.
+  command:
+    - /bin/sh
+    - -c
+    - 'cd /go/pkg/mod && exec /bin/weaviate "$@"'
+    - weaviate
+  env:
+    ENABLE_TOKENIZER_GSE_CH: "true"

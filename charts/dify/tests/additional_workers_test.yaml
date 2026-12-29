@@ -1,0 +1,135 @@
+suite: Additional worker values
+release:
+  name: my-release
+  namespace: default
+templates:
+  - worker/additional-worker-deployment.yaml
+  - worker/additional-worker-config.yaml
+  - worker/worker-secret.yaml
+  - worker/worker-shared-config.yaml
+  - shared/*/*.yaml
+tests:
+  - it: should merge a worker-only replica override with all chart defaults
+    set:
+      additionalWorkers.trigger-worker.replicas: 3
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: worker/additional-worker-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/additional-worker-config.yaml
+      - equal:
+          path: metadata.name
+          value: my-release-dify-trigger-worker
+        template: worker/additional-worker-deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-trigger-worker
+      - equal:
+          path: spec.replicas
+          value: 3
+        template: worker/additional-worker-deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-trigger-worker
+      - equal:
+          path: data.CELERY_WORKER_QUEUES
+          value: "schedule_poller,schedule_executor,triggered_workflow_dispatcher,trigger_refresh_executor,trigger_refresh_publisher"
+        template: worker/additional-worker-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-trigger-worker-config
+
+  - it: should allow custom workers without removing other defaults
+    set:
+      additionalWorkers.custom-worker.enabled: true
+      additionalWorkers.custom-worker.celeryQueues: custom
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: worker/additional-worker-deployment.yaml
+      - hasDocuments:
+          count: 2
+        template: worker/additional-worker-config.yaml
+      - equal:
+          path: metadata.name
+          value: my-release-dify-custom-worker
+        template: worker/additional-worker-deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-custom-worker
+      - equal:
+          path: metadata.name
+          value: my-release-dify-trigger-worker
+        template: worker/additional-worker-deployment.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-trigger-worker
+      - equal:
+          path: metadata.name
+          value: my-release-dify-custom-worker-config
+        template: worker/additional-worker-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-custom-worker-config
+      - equal:
+          path: metadata.name
+          value: my-release-dify-trigger-worker-config
+        template: worker/additional-worker-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-trigger-worker-config
+      - equal:
+          path: data.CELERY_WORKER_QUEUES
+          value: custom
+        template: worker/additional-worker-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: my-release-dify-custom-worker-config
+
+  - it: should keep additional workers independent of Evaluation settings
+    set:
+      evaluation.enabled: true
+      additionalWorkers.custom-worker.enabled: true
+      additionalWorkers.custom-worker.celeryQueues: custom
+      additionalWorkers.custom-worker.extraEnv:
+        - name: CUSTOM_ENV
+          value: retained
+    documentSelector:
+      path: metadata.name
+      value: my-release-dify-custom-worker
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CUSTOM_ENV
+            value: retained
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_EVALUATION
+            value: "true"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CELERY_WORKER_POOL
+            value: prefork
+
+  - it: should reject the old list with a migration hint
+    set:
+      additionalWorkers:
+        - name: trigger-worker
+          enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: additionalWorkers must be a map keyed by worker name; migrate each legacy list entry by using its name as the key
+        template: worker/additional-worker-deployment.yaml
+
+  - it: should reject malformed worker settings
+    set:
+      additionalWorkers.custom-worker: true
+    asserts:
+      - failedTemplate:
+          errorMessage: additionalWorkers.custom-worker must be a map of worker settings
+        template: worker/additional-worker-deployment.yaml

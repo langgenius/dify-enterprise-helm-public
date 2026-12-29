@@ -1,0 +1,152 @@
+suite: API Component Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - api/api-deployment.yaml
+  - api/api-svc.yaml
+  - api/api-config.yaml
+  - api/api-secret.yaml
+  - api-websocket/api-websocket-deployment.yaml
+  - shared/db/db-config.yaml
+  - shared/db/db-secret.yaml
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+  - shared/vectordb/vectordb-config.yaml
+  - shared/vectordb/vectordb-secret.yaml
+  - shared/storage/storage-config.yaml
+  - shared/storage/storage-secret.yaml
+  - shared/mail/mail-config.yaml
+  - shared/mail/mail-secret.yaml
+  - shared/celery/celery-secret.yaml
+
+tests:
+  - it: should render the default websocket buffer as a decimal integer
+    templates:
+      - api/api-config.yaml
+    asserts:
+      - equal:
+          path: data.WEBSOCKET_MAX_HTTP_BUFFER_SIZE
+          value: "10485760"
+
+  - it: should expose the configured buffer through the websocket API ConfigMap
+    templates:
+      - api/api-config.yaml
+      - api-websocket/api-websocket-deployment.yaml
+    set:
+      collaboration.enabled: true
+      collaboration.websocket.maxHttpBufferSize: 20971520
+    asserts:
+      - template: api/api-config.yaml
+        equal:
+          path: data.WEBSOCKET_MAX_HTTP_BUFFER_SIZE
+          value: "20971520"
+      - template: api-websocket/api-websocket-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            configMapRef:
+              name: my-release-dify-api-config
+
+  - it: should render api deployment
+    set:
+      externalDatabase.enabled: false
+      postgresql.enabled: true
+      postgresql.global.postgresql.auth.postgresPassword: dify123456
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+    asserts:
+      - template: api/api-deployment.yaml
+        isKind:
+          of: Deployment
+      - template: api/api-deployment.yaml
+        equal:
+          path: metadata.name
+          value: my-release-dify-api
+
+  - it: should skip api deployment when disabled
+    set:
+      api.enabled: false
+      worker.enabled: false
+      workerBeat.enabled: false
+    asserts:
+      - template: api/api-deployment.yaml
+        hasDocuments:
+          count: 0
+
+  - it: should set api replica count
+    set:
+      externalDatabase.enabled: false
+      postgresql.enabled: true
+      postgresql.global.postgresql.auth.postgresPassword: dify123456
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+      api.replicas: 3
+    asserts:
+      - template: api/api-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 3
+
+  - it: should use configured api image tag
+    set:
+      externalDatabase.enabled: false
+      postgresql.enabled: true
+      postgresql.global.postgresql.auth.postgresPassword: dify123456
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+      api.image.tag: "3.14.0"
+    asserts:
+      - template: api/api-deployment.yaml
+        matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: "3\\.14\\.0"
+
+  - it: should render api service as ClusterIP
+    asserts:
+      - template: api/api-svc.yaml
+        isKind:
+          of: Service
+      - template: api/api-svc.yaml
+        equal:
+          path: metadata.name
+          value: my-release-dify-api-svc
+      - template: api/api-svc.yaml
+        equal:
+          path: spec.type
+          value: ClusterIP
+
+  - it: should configure the internal files URL
+    templates:
+      - api/api-config.yaml
+    asserts:
+      - equal:
+          path: data.INTERNAL_FILES_URL
+          value: "http://my-release-dify-api-svc:5001"
+
+  - it: should enable skills
+    templates:
+      - api/api-config.yaml
+    asserts:
+      - equal:
+          path: data.ENABLE_SKILL
+          value: "true"
+
+  - it: should allow skills to be disabled
+    templates:
+      - api/api-config.yaml
+    set:
+      api.enableSkill: false
+    asserts:
+      - equal:
+          path: data.ENABLE_SKILL
+          value: "false"

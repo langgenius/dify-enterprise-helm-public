@@ -1,0 +1,199 @@
+suite: Evaluation values
+release:
+  name: my-release
+  namespace: default
+templates:
+  - api/api-config.yaml
+  - api/api-deployment.yaml
+  - api/api-secret.yaml
+  - api-websocket/api-websocket-deployment.yaml
+  - worker/worker-config.yaml
+  - worker/worker-deployment.yaml
+  - worker/worker-secret.yaml
+  - worker/additional-worker-config.yaml
+  - worker/additional-worker-deployment.yaml
+  - worker/evaluation-worker-config.yaml
+  - worker/evaluation-worker-deployment.yaml
+  - worker/worker-shared-config.yaml
+  - shared/*/*.yaml
+tests:
+  - it: should enable Evaluation in the API and shared worker ConfigMaps
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    set:
+      evaluation.enabled: true
+    asserts:
+      - equal:
+          path: data.ENABLE_EVALUATION
+          value: "true"
+
+  - it: should leave ENABLE_EVALUATION unset when evaluation.enabled is null
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    set:
+      evaluation.enabled: null
+    asserts:
+      - notExists:
+          path: data.ENABLE_EVALUATION
+
+  - it: should disable Evaluation in the API and shared worker ConfigMaps by default
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    asserts:
+      - equal:
+          path: data.ENABLE_EVALUATION
+          value: "false"
+
+  - it: should not deploy the dedicated worker by default
+    templates:
+      - worker/evaluation-worker-config.yaml
+      - worker/evaluation-worker-deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: worker/evaluation-worker-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: worker/evaluation-worker-config.yaml
+
+  - it: should not deploy the dedicated worker when the feature is disabled
+    templates:
+      - worker/evaluation-worker-config.yaml
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: false
+      evaluation.worker.replicas: 3
+      evaluation.worker.celeryWorkerAmount: 5
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: worker/evaluation-worker-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: worker/evaluation-worker-config.yaml
+
+  - it: should render the dedicated worker independently of additional workers
+    templates:
+      - worker/additional-worker-config.yaml
+      - worker/additional-worker-deployment.yaml
+      - worker/evaluation-worker-config.yaml
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: worker/additional-worker-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/additional-worker-config.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/evaluation-worker-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/evaluation-worker-config.yaml
+
+  - it: should apply worker sizing and fix the queue and prefork pool in the ConfigMap
+    templates:
+      - worker/evaluation-worker-config.yaml
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+      evaluation.worker.replicas: 3
+      evaluation.worker.celeryWorkerAmount: 5
+      evaluation.worker.resources.requests.cpu: 250m
+      evaluation.worker.extraEnv:
+        - name: CUSTOM_ENV
+          value: retained
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+        template: worker/evaluation-worker-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "250m"
+        template: worker/evaluation-worker-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: CUSTOM_ENV
+              value: retained
+        template: worker/evaluation-worker-deployment.yaml
+      - equal:
+          path: data
+          value:
+            CELERY_QUEUES: evaluation
+            CELERY_WORKER_QUEUES: evaluation
+            CELERY_WORKER_POOL: prefork
+            CELERY_WORKER_AMOUNT: "5"
+            SQLALCHEMY_POOL_SIZE: "250"
+            SQLALCHEMY_POOL_RECYCLE: "3600"
+        template: worker/evaluation-worker-config.yaml
+
+  - it: should reject overriding the fixed queue or pool through extraEnv
+    templates:
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+      evaluation.worker.extraEnv:
+        - name: CELERY_WORKER_POOL
+          value: gevent
+    asserts:
+      - failedTemplate:
+          errorMessage: evaluation.worker.extraEnv must not set CELERY_WORKER_POOL; the Evaluation worker queue and pool are fixed by the chart
+
+  - it: should keep the dedicated Deployment at an explicitly configured zero replicas
+    templates:
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+      evaluation.worker.replicas: 0
+    documentSelector:
+      path: metadata.name
+      value: my-release-dify-evaluation-worker
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 0
+
+  - it: should reject an independent worker enablement control
+    templates:
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+      evaluation.worker.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: evaluation.worker.enabled is not configurable; use evaluation.enabled to control the dedicated worker
+        template: worker/evaluation-worker-deployment.yaml
+
+  - it: should render shared worker resources when only the Evaluation worker is enabled
+    templates:
+      - worker/worker-shared-config.yaml
+      - worker/worker-secret.yaml
+      - shared/db/db-config.yaml
+    set:
+      api.enabled: false
+      worker.enabled: false
+      workerBeat.enabled: false
+      additionalWorkers.trigger-worker.enabled: false
+      evaluation.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: should not render shared worker resources when no worker is enabled
+    templates:
+      - worker/worker-shared-config.yaml
+      - worker/worker-secret.yaml
+    set:
+      worker.enabled: false
+      additionalWorkers.trigger-worker.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

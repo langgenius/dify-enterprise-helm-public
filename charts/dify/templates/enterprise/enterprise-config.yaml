@@ -1,0 +1,93 @@
+{{- $dbInstance := include "dify.dbInstance" . | fromJson }}
+{{- $difyDbName := include "dify.dbName" (dict "Values" .Values "credentialKey" "dify") }}
+{{- $enterpriseDbName := include "dify.dbName" (dict "Values" .Values "credentialKey" "enterprise") }}
+{{- $appRunnerImagePullSecrets := list }}
+{{- range $i, $secret := .Values.imagePullSecrets }}
+{{- $appRunnerImagePullSecrets = append $appRunnerImagePullSecrets (required (printf "imagePullSecrets[%d].name is required" $i) $secret.name) }}
+{{- end }}
+{{- if .Values.enterprise.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-enterprise-config
+data:
+  DIFY_CONSOLE_WEB_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.consoleWebDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  DIFY_CONSOLE_API_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.consoleApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  DIFY_WEBAPP_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.appWebDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  DIFY_WEBAPP_API_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.appApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  DIFY_API_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.serviceApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  DIFY_ENDPOINT: "http://{{ template "dify.fullname" . }}-api-svc.{{ .Release.Namespace }}.svc:5001"
+  
+  DB_ENGINE: {{ $dbInstance.engine | quote }}
+  DB_HOST: {{ $dbInstance.host | quote }}
+  DB_PORT: {{ $dbInstance.port | toString | quote }}
+  DB_TZ: {{ $dbInstance.timezone | quote }}
+  DB_SSL_MODE: {{ $dbInstance.pg_ssl_mode | quote }}
+  DB_URI_SCHEME: {{ $dbInstance.pg_uri_scheme | quote }}
+  DB_EXTRAS: {{ $dbInstance.pg_extras | toString | quote }}
+  DB_PARAMS: {{ $dbInstance.mysql_params | quote }}
+  DB_TLS: {{ $dbInstance.mysql_tls | toString | quote }}
+
+  DIFY_DB_NAME: {{ $difyDbName | quote }}
+  DIFY_DB_USER: {{ (include "dify.dbCredentialUser" (dict "Values" .Values "credentialKey" "dify") | default $dbInstance.user) | quote }}
+  ENTERPRISE_DB_NAME: {{ $enterpriseDbName | quote }}
+  ENTERPRISE_DB_USER: {{ (include "dify.dbCredentialUser" (dict "Values" .Values "credentialKey" "enterprise") | default $dbInstance.user) | quote }}
+  
+  ENTERPRISE_LICENSE_MODE: {{ .Values.enterprise.licenseMode | quote }}
+  ENTERPRISE_LICENSE_SERVER: {{ .Values.enterprise.licenseServer | quote }}
+  CONSOLE_SSO_SKIP_CERT_VERIFY: {{ .Values.enterprise.consoleSSOSkipCertVerify | quote }}
+  WEB_SSO_SKIP_CERT_VERIFY: {{ .Values.enterprise.webSSOSkipCertVerify | quote }}
+  DASHBOARD_SSO_SKIP_CERT_VERIFY: {{ .Values.enterprise.dashboardSSOSkipCertVerify | quote }}
+  WEBAPP_PUBLIC_ACCESS_ENABLED: {{ .Values.enterprise.webappPublicAccessEnabled | quote }}
+  ENTERPRISE_URL: {{ include "dify.externalUrl" (dict "domain" .Values.global.enterpriseDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) | quote }}
+  SERVER_TIMEOUT: {{ .Values.enterprise.serverTimeout | quote }}
+  GRPC_SERVER_TIMEOUT: {{ .Values.enterprise.grpcServerTimeout | quote }}
+  PLUGIN_MANAGER_HTTP_ADDR: {{ (printf "http://%s-plugin-manager-svc.%s.svc:8084" (include "dify.fullname" .) .Release.Namespace) | quote }}
+  PLUGIN_MANAGER_GRPC_ADDR: {{ (printf "%s-plugin-manager-svc.%s.svc:9084" (include "dify.fullname" .) .Release.Namespace) | quote }}
+  WORKSPACE_SYNC_CRON: {{ .Values.enterprise.workspaceSyncCron | quote }}
+  WORKSPACE_SYNC_TIMEOUT: {{ .Values.enterprise.workspaceSyncTimeout | quote }}
+  MQ_SHARD_COUNT: "7"
+  PLUGIN_MANAGER_CLIENT_TIMEOUT: {{ .Values.enterprise.pluginManagerClientTimeout | default .Values.plugin_manager.grpcServerTimeout | quote }}
+  APP_DEPLOY_CLUSTER_ROLE_ENABLED: {{ .Values.enterprise.appDeploy.clusterRole.enabled | quote }}
+  {{- if .Values.enterpriseRbac.enabled }}
+  RBAC_ENABLED: "true"
+  RBAC_INNER_BASE_URL: "http://{{ template "dify.fullname" . }}-enterprise-rbac-svc:8086"
+  {{- else }}
+  RBAC_INNER_BASE_URL: {{ (printf "http://%s-plugin-manager-svc:8084" (include "dify.fullname" .)) | quote }}
+  {{- end }}
+  APP_RUNNER_IMAGE: "{{ .Values.enterprise.appRunner.image.repository }}:{{ .Values.enterprise.appRunner.image.tag }}"
+  APP_RUNNER_CONTROL_ENDPOINT: "grpc://{{ template "dify.fullname" . }}-enterprise-svc.{{ .Release.Namespace }}.svc:9000"
+  WEBAPP_PASSPORT_TTL: {{ required "enterprise.webappPassportTtl is required when enterprise.enabled is true" .Values.enterprise.webappPassportTtl | quote }}
+  WORKFLOW_MAX_EXECUTION_TIME: {{ required "enterprise.workflowMaxExecutionTimeSeconds is required when enterprise.enabled is true" .Values.enterprise.workflowMaxExecutionTimeSeconds | quote }}
+  APP_RUNNER_PLUGIN_DAEMON_ENDPOINT: "http://{{ template "dify.fullname" . }}-plugin-daemon-svc.{{ .Release.Namespace }}.svc:5002"
+  APP_RUNNER_CODE_EXECUTION_ENDPOINT: "http://{{ template "dify.fullname" . }}-sandbox-svc.{{ .Release.Namespace }}.svc:8194"
+  APP_RUNNER_WORKER_POOL_SIZE: {{ .Values.enterprise.appRunner.workerPoolSize | quote }}
+  APP_RUNNER_RECONCILE_INTERVAL_SEC: {{ required "enterprise.appRunner.reconcileIntervalSeconds is required when enterprise.enabled is true" .Values.enterprise.appRunner.reconcileIntervalSeconds | quote }}
+  APP_RUNNER_IMAGE_PULL_SECRETS: {{ $appRunnerImagePullSecrets | join "," | quote }}
+  {{- if .Values.ssrfProxy.enabled }}
+  SSRF_PROXY_HTTP_URL: "http://{{ template "dify.fullname" . }}-ssrf-proxy-svc.{{ .Release.Namespace }}.svc:3128"
+  SSRF_PROXY_HTTPS_URL: "http://{{ template "dify.fullname" . }}-ssrf-proxy-svc.{{ .Release.Namespace }}.svc:3128"
+  {{- end }}
+  {{- if and .Values.global.otel.enabled .Values.enterpriseCollector.enabled }}
+  APP_RUNNER_OTEL_ENDPOINT: "http://{{ template "dify.fullname" . }}-enterprise-collector-svc.{{ .Release.Namespace }}.svc:4317"
+  APP_RUNNER_OTEL_PROTOCOL: "grpc"
+  APP_RUNNER_OTEL_TRACES_SAMPLER_RATIO: {{ .Values.global.otel.samplingRate | default "1.0" | quote }}
+  # ADR-0002 content gate. Reused from global.otel.sender.includeContent (the
+  # same toggle the dify-api/worker/api workloads already consume), so flipping
+  # it on the chart flips it for ALL components in lockstep. The enterprise
+  # process reads this env in pkg/appdeploy/environment/k8s/provider.go and
+  # writes server.observability.include_content into every app-runner
+  # ConfigMap; the runner then unbenches run/node-level prompts + I/O.
+  APP_RUNNER_OTEL_INCLUDE_CONTENT: {{ .Values.global.otel.sender.includeContent | toString | quote }}
+  {{- end }}
+  {{- if eq .Values.persistence.type "s3" }}
+  S3_BUCKET: {{ .Values.persistence.s3.bucketName | quote }}
+  S3_REGION: {{ .Values.persistence.s3.region | quote }}
+  S3_ENDPOINT: {{ .Values.persistence.s3.endpoint | quote }}
+  S3_USE_PATH_STYLE: "true"
+  S3_USE_IAM_ROLE: {{ .Values.persistence.s3.useAwsManagedIam | quote }}
+  {{- end }}
+
+  LOG_FORMAT: {{ .Values.global.log.outputFormat | default "json" | quote }}
+  APP_RUNNER_LOG_RETENTION_DAYS: {{ .Values.enterprise.appRunnerLog.retentionDays | default 30 | toString | quote }}
+{{- end }}

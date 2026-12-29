@@ -1,0 +1,62 @@
+suite: Plugin Controller & CRD Installation Tests
+release:
+  name: my-release
+  namespace: dify-system
+templates:
+  - plugin/plugin-crd.yaml
+  - plugin/plugin-controller.yaml
+
+tests:
+  - it: should render plugin CRD by default
+    asserts:
+      - template: plugin/plugin-crd.yaml
+        hasDocuments:
+          count: 1
+      - template: plugin/plugin-crd.yaml
+        isKind:
+          of: CustomResourceDefinition
+      - template: plugin/plugin-crd.yaml
+        equal:
+          path: metadata.name
+          value: difyplugins.enterprise.dify.ai
+
+  - it: should skip plugin CRD when installCrd is false
+    set:
+      plugin_controller.installCrd: false
+    asserts:
+      - template: plugin/plugin-crd.yaml
+        hasDocuments:
+          count: 0
+
+  - it: should render plugin CRD when installCrd is unset
+    set:
+      plugin_controller.installCrd: null
+    asserts:
+      - template: plugin/plugin-crd.yaml
+        hasDocuments:
+          count: 1
+
+  - it: should render plugin controller Deployment by default
+    asserts:
+      - template: plugin/plugin-controller.yaml
+        hasDocuments:
+          count: 1
+      - template: plugin/plugin-controller.yaml
+        isKind:
+          of: Deployment
+
+  - it: should skip plugin controller Deployment when enabled is false
+    set:
+      plugin_controller.enabled: false
+    asserts:
+      - template: plugin/plugin-controller.yaml
+        hasDocuments:
+          count: 0
+
+  - it: should render plugin controller Deployment when enabled is unset
+    set:
+      plugin_controller.enabled: null
+    asserts:
+      - template: plugin/plugin-controller.yaml
+        hasDocuments:
+          count: 1

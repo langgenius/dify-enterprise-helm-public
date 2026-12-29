@@ -1,0 +1,48 @@
+{{- if and .Values.sandboxGateway.enabled .Values.sandboxGateway.rbac.create }}
+{{- $ns := .Values.sandboxGateway.namespace | default .Release.Namespace }}
+{{- $sa := .Values.sandboxGateway.serviceAccountName | default (printf "%s-sandbox-gateway" (include "dify.fullname" .)) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+{{ include "dify.labels" . | indent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ template "dify.fullname" . }}-sandbox-gateway-role
+  namespace: {{ $ns }}
+  labels:
+{{ include "dify.labels" . | indent 4 }}
+rules:
+# Manage SandboxClaims (create/delete for sandbox lifecycle).
+- apiGroups: ["extensions.agents.x-k8s.io"]
+  resources: ["sandboxclaims"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+# Read-only access to templates and warm pools (Helm manages the CRs).
+- apiGroups: ["extensions.agents.x-k8s.io"]
+  resources: ["sandboxtemplates", "sandboxwarmpools"]
+  verbs: ["get", "list", "watch"]
+# Access sandbox runtime resources (status, pod info, exec).
+- apiGroups: ["agents.x-k8s.io"]
+  resources: ["sandboxes"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ template "dify.fullname" . }}-sandbox-gateway-rolebinding
+  namespace: {{ $ns }}
+  labels:
+{{ include "dify.labels" . | indent 4 }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ template "dify.fullname" . }}-sandbox-gateway-role
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

@@ -1,0 +1,16 @@
+{{- if .Values.worker.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-worker-config
+data:
+  CELERY_QUEUES: {{ .Values.worker.celeryQueues | quote }}
+  CELERY_WORKER_AMOUNT: {{ .Values.worker.celeryWorkerAmount | quote }}
+  SQLALCHEMY_POOL_SIZE: {{ .Values.worker.db.poolSize | quote }}
+  SQLALCHEMY_POOL_RECYCLE: {{ .Values.worker.db.poolRecycle | quote }}
+  {{- if .Values.worker.sentry.enabled }}
+  SENTRY_DSN: {{ .Values.worker.sentry.dsn | quote }}
+  SENTRY_TRACES_SAMPLE_RATE: {{ .Values.worker.sentry.tracesSampleRate | quote }}
+  SENTRY_PROFILES_SAMPLE_RATE: {{ .Values.worker.sentry.profilesSampleRate | quote }}
+  {{- end }}
+{{- end }}

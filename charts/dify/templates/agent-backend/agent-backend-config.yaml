@@ -1,0 +1,35 @@
+{{- if .Values.agentBackend.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-agent-backend-config
+data:
+  DIFY_AGENT_REDIS_PREFIX: {{ .Values.agentBackend.redisPrefix | quote }}
+  DIFY_AGENT_PLUGIN_DAEMON_URL: "http://{{ template "dify.fullname" . }}-plugin-daemon-svc:5002"
+  DIFY_AGENT_INNER_API_URL: "http://{{ template "dify.fullname" . }}-api-svc:5001"
+  DIFY_AGENT_STUB_API_BASE_URL: "http://{{ template "dify.fullname" . }}-agent-backend-svc:5050/agent-stub"
+  DIFY_AGENT_SANDBOX_FILES_BASE_URL: "http://{{ template "dify.fullname" . }}-api-svc:5001"
+  DIFY_AGENT_SHUTDOWN_GRACE_SECONDS: {{ .Values.agentBackend.shutdownGraceSeconds | toString | quote }}
+  DIFY_AGENT_RUN_RETENTION_SECONDS: {{ .Values.agentBackend.runRetentionSeconds | int64 | quote }}
+  DIFY_AGENT_RUN_TIMEOUT_SECONDS: {{ .Values.agentBackend.runTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_RUN_EVENT_STREAM_MAX_LENGTH: {{ .Values.agentBackend.runEventStreamMaxLength | int64 | quote }}
+  DIFY_AGENT_STREAM_TEXT_DELTA_COALESCING_ENABLED: {{ .Values.agentBackend.streamTextDelta.coalescingEnabled | toString | quote }}
+  DIFY_AGENT_STREAM_TEXT_DELTA_FLUSH_INTERVAL_MS: {{ .Values.agentBackend.streamTextDelta.flushIntervalMs | int64 | quote }}
+  DIFY_AGENT_STREAM_TEXT_DELTA_MAX_CHARS: {{ .Values.agentBackend.streamTextDelta.maxChars | int64 | quote }}
+  DIFY_AGENT_STUB_UPLOAD_FILE_SIZE_LIMIT: {{ .Values.agentBackend.stubUploadFileSizeLimit | int64 | quote }}
+  DIFY_AGENT_BINDING_FILE_DOWNLOAD_COMMAND_TIMEOUT_SECONDS: {{ .Values.agentBackend.bindingFileDownloadCommandTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_CONNECT_TIMEOUT: {{ .Values.agentBackend.outboundHttp.connectTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_READ_TIMEOUT: {{ .Values.agentBackend.outboundHttp.readTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_WRITE_TIMEOUT: {{ .Values.agentBackend.outboundHttp.writeTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_POOL_TIMEOUT: {{ .Values.agentBackend.outboundHttp.poolTimeoutSeconds | toString | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_MAX_CONNECTIONS: {{ .Values.agentBackend.outboundHttp.maxConnections | int64 | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_MAX_KEEPALIVE_CONNECTIONS: {{ .Values.agentBackend.outboundHttp.maxKeepaliveConnections | int64 | quote }}
+  DIFY_AGENT_OUTBOUND_HTTP_KEEPALIVE_EXPIRY: {{ .Values.agentBackend.outboundHttp.keepaliveExpirySeconds | toString | quote }}
+  {{- if .Values.sandboxGateway.enabled }}
+  DIFY_AGENT_RUNTIME_BACKEND: "enterprise"
+  DIFY_AGENT_ENTERPRISE_SANDBOX_GATEWAY_ENDPOINT: "http://{{ template "dify.fullname" . }}-sandbox-gateway-svc:8090"
+  {{- else }}
+  DIFY_AGENT_RUNTIME_BACKEND: "local"
+  DIFY_AGENT_LOCAL_SANDBOX_ENDPOINT: "http://{{ template "dify.fullname" . }}-agent-runtime-svc:5004"
+  {{- end }}
+{{- end }}

@@ -1,0 +1,6 @@
+{{- if .Values.knowledgeFs.enabled }}
+{{- if not (and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled .Values.api.enabled .Values.plugin_daemon.enabled .Values.workerBeat.enabled .Values.unstructured.enabled) }}
+{{- fail "KnowledgeFS requires enterprise.enabled, enterprise.innerApi.enabled, api.enabled, plugin_daemon.enabled, workerBeat.enabled and unstructured.enabled" }}
+{{- end }}
+{{ include "dify.knowledgeFs.runtime" (dict "root" . "role" "" "config" .Values.knowledgeFs) }}
+{{- end }}

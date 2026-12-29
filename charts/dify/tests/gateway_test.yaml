@@ -1,0 +1,395 @@
+suite: Gateway Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - gateway/caddy-config.yaml
+  - gateway/caddy-deploy.yaml
+  - gateway/gateway-secret.yaml
+
+# One distinct domain per site so each Caddyfile site block can be pinned
+# by address.
+set: &domains
+  global.consoleApiDomain: console-api.example.com
+  global.consoleWebDomain: console-web.example.com
+  global.appApiDomain: app-api.example.com
+  global.appWebDomain: app-web.example.com
+  global.filesDomain: files.example.com
+  global.serviceApiDomain: service-api.example.com
+  global.enterpriseDomain: enterprise.example.com
+  global.triggerDomain: trigger.example.com
+  global.pluginDaemonDomain: plugin.example.com
+
+tests:
+  - it: should configure the complete App Deploy gateway surface
+    set:
+      gateway.enabled: true
+      enterprise.enabled: true
+      enterprise.innerApi.enabled: true
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.password: redis-password
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: "order dify_appdeploy_service_api_router before reverse_proxy"
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: "order dify_appdeploy_webapp_router before reverse_proxy"
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: "dify_appdeploy_service_api_router \\{"
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'file_api_url "http://my-release-dify-api-svc:5001"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: "dify_appdeploy_webapp_router \\{"
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'inner_secret \{env\.ENTERPRISE_API_SECRET_KEY\}'
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].env[1].name
+          value: ENTERPRISE_API_SECRET_KEY
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].env[1].valueFrom.secretKeyRef.name
+          value: my-release-dify-enterprise-secret
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].env[1].valueFrom.secretKeyRef.key
+          value: ENTERPRISE_API_SECRET_KEY
+
+  - it: should omit App Deploy gateway wiring when the inner API is disabled
+    set:
+      gateway.enabled: true
+      enterprise.enabled: true
+      enterprise.innerApi.enabled: false
+    asserts:
+      - template: gateway/caddy-config.yaml
+        notMatchRegex:
+          path: data.Caddyfile
+          pattern: "order dify_appdeploy_service_api_router before reverse_proxy"
+      - template: gateway/caddy-config.yaml
+        notMatchRegex:
+          path: data.Caddyfile
+          pattern: 'inner_secret \{env\.ENTERPRISE_API_SECRET_KEY\}'
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        isNull:
+          path: spec.template.spec.containers[0].env[1]
+
+  # Each site block must read its own siteHeaders entry, so tag every
+  # entry with a sentinel and check it lands on the matching domain.
+  - it: should render each site's own siteHeaders entry
+    set:
+      <<: *domains
+      gateway.siteHeaders.consoleApi.X-Site: consoleApi
+      gateway.siteHeaders.consoleWeb.X-Site: consoleWeb
+      gateway.siteHeaders.enterprise.X-Site: enterprise
+      gateway.siteHeaders.appApi.X-Site: appApi
+      gateway.siteHeaders.appWeb.X-Site: appWeb
+      gateway.siteHeaders.files.X-Site: files
+      gateway.siteHeaders.serviceApi.X-Site: serviceApi
+      gateway.siteHeaders.trigger.X-Site: trigger
+      gateway.siteHeaders.pluginDaemon.X-Site: pluginDaemon
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://console-api\.example\.com:3080 \{.*?header \{[^}]*X-Site "consoleApi"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://console-web\.example\.com:3080 \{.*?header \{[^}]*X-Site "consoleWeb"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://enterprise\.example\.com:3080 \{.*?header \{[^}]*X-Site "enterprise"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://app-api\.example\.com:3080 \{.*?header \{[^}]*X-Site "appApi"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://app-web\.example\.com:3080 \{.*?header \{[^}]*X-Site "appWeb"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://files\.example\.com:3080 \{.*?header \{[^}]*X-Site "files"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://service-api\.example\.com:3080 \{.*?header \{[^}]*X-Site "serviceApi"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://trigger\.example\.com:3080 \{.*?header \{[^}]*X-Site "trigger"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://plugin\.example\.com:3080 \{.*?header \{[^}]*X-Site "pluginDaemon"'
+
+  # A frame-ancestors default here would break WebApps embedded in customer
+  # sites, and extra headers on files would affect inline preview and caching.
+  - it: should keep frame-ancestors off the app sites and leave files bare
+    set: *domains
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://app-api\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*Strict-Transport-Security "max-age=31536000;"\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://app-web\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*Strict-Transport-Security "max-age=31536000;"\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://files\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://service-api\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*\}'
+
+  - it: should fall back to the consoleApi and appApi entries on combined domains
+    set:
+      <<: *domains
+      global.consoleApiDomain: console.example.com
+      global.consoleWebDomain: console.example.com
+      global.appApiDomain: app.example.com
+      global.appWebDomain: app.example.com
+      gateway.siteHeaders.consoleApi.X-Site: consoleApi
+      gateway.siteHeaders.appApi.X-Site: appApi
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://console\.example\.com:3080 \{.*?header \{[^}]*X-Site "consoleApi"'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://app\.example\.com:3080 \{.*?header \{[^}]*X-Site "appApi"'
+
+  - it: should drop a chart default header when it is set to null
+    set:
+      <<: *domains
+      gateway.siteHeaders.consoleApi.Strict-Transport-Security: null
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://console-api\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*Content-Security-Policy "frame-ancestors ''none'';"\s*\}'
+
+  - it: should still strip Server, X-Powered-By and Via when no site headers are configured
+    set:
+      <<: *domains
+      gateway.siteHeaders: null
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://console-api\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://files\.example\.com:3080 \{.*?header \{\s*-Server\s*-X-Powered-By\s*-Via\s*\}'
+
+  - it: should serve health checks on the Gateway HTTP port
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /v1/gateway/healthz, port: 3080}
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /v1/gateway/healthz, port: 3080}
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '\(gateway_health\) \{\s*handle /v1/gateway/healthz \{\s*respond "OK" 200\s*\}\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://:3080 \{\s*import gateway_health\s*respond 404'
+
+  # MCP clients sign in on the Service API host: discovery under /.well-known/
+  # and the OAuth endpoints and MCP servers under /openapi/v1/.
+  - it: should route MCP sign-in paths on the Service API site
+    set: *domains
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://service-api\.example\.com:3080 \{.*?handle /mcp/\* \{\s*reverse_proxy http://my-release-dify-api-svc:5001\s*\}\s*handle /openapi/v1/\* \{\s*reverse_proxy http://my-release-dify-api-svc:5001\s*\}\s*(?:#[^\n]*\s*)?handle /\.well-known/\* \{\s*reverse_proxy http://my-release-dify-api-svc:5001\s*\}'
+
+  - it: should keep discovery but drop /openapi/v1/ on the Service API site when OpenAPI is off
+    set:
+      <<: *domains
+      api.openapi.enabled: false
+    asserts:
+      - template: gateway/caddy-config.yaml
+        notMatchRegex:
+          path: data.Caddyfile
+          pattern: 'handle /openapi/v1/\*'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: '(?s)http://service-api\.example\.com:3080 \{.*?handle /mcp/\* \{\s*reverse_proxy http://my-release-dify-api-svc:5001\s*\}\s*(?:#[^\n]*\s*)?handle /\.well-known/\* \{\s*reverse_proxy http://my-release-dify-api-svc:5001\s*\}'
+
+  - it: should not trust any proxy by default
+    set: *domains
+    asserts:
+      - template: gateway/caddy-config.yaml
+        notMatchRegex:
+          path: data.Caddyfile
+          pattern: 'trusted_proxies|client_ip'
+
+  # Trust applies to the whole gateway, so every site must replace the incoming
+  # X-Forwarded-For or it would forward entries chosen by the client.
+  - it: should set the verified client IP on every site when proxies are trusted
+    set:
+      <<: *domains
+      gateway.trustedProxies:
+        - 10.42.0.0/16
+        - 192.0.2.10
+        - fd00::/8
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'servers \{\s*trusted_proxies static 10\.42\.0\.0/16 192\.0\.2\.10 fd00::/8\s*trusted_proxies_strict\s*\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://console-api\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://console-web\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://enterprise\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://app-api\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://app-web\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://files\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://service-api\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://trigger\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://plugin\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+
+  - it: should set the verified client IP on combined domains
+    set:
+      <<: *domains
+      global.consoleApiDomain: console.example.com
+      global.consoleWebDomain: console.example.com
+      global.appApiDomain: app.example.com
+      global.appWebDomain: app.example.com
+      gateway.trustedProxies: [10.42.0.0/16]
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://console\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'http://app\.example\.com:3080 \{[^/]*?request_header X-Forwarded-For \{client_ip\}'
+
+  - it: should read the client IP from the configured headers
+    set:
+      <<: *domains
+      gateway.trustedProxies: [10.42.0.0/16]
+      gateway.clientIPHeaders: [CF-Connecting-IP]
+    asserts:
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'trusted_proxies_strict\s*client_ip_headers CF-Connecting-IP\s*\}'
+
+  - it: should reject a trusted proxy that is not an address
+    set:
+      <<: *domains
+      gateway.trustedProxies: [not-a-cidr]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.trustedProxies: "not-a-cidr" must be an IP address or a CIDR range that does not cover every address'
+
+  - it: should reject an out of range IPv4 address
+    set:
+      <<: *domains
+      gateway.trustedProxies: [999.1.1.1]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.trustedProxies: "999.1.1.1" must be an IP address or a CIDR range that does not cover every address'
+
+  - it: should reject trusting every IPv4 address
+    set:
+      <<: *domains
+      gateway.trustedProxies: [0.0.0.0/0]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.trustedProxies: "0.0.0.0/0" must be an IP address or a CIDR range that does not cover every address'
+
+  - it: should reject trusting every IPv6 address
+    set:
+      <<: *domains
+      gateway.trustedProxies: ["::/0"]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.trustedProxies: "::/0" must be an IP address or a CIDR range that does not cover every address'
+
+  - it: should reject an invalid client IP header name
+    set:
+      <<: *domains
+      gateway.trustedProxies: [10.42.0.0/16]
+      gateway.clientIPHeaders: ["X-Real-IP }"]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.clientIPHeaders: "X-Real-IP }" is not a valid header name'
+
+  - it: should reject client IP headers without trusted proxies
+    set:
+      <<: *domains
+      gateway.clientIPHeaders: [CF-Connecting-IP]
+    asserts:
+      - template: gateway/caddy-deploy.yaml
+        failedTemplate:
+          errorMessage: 'gateway.clientIPHeaders requires gateway.trustedProxies'

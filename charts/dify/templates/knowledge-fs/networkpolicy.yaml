@@ -1,0 +1,26 @@
+{{- if .Values.knowledgeFs.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dify.fullname" . }}-knowledge-fs
+  labels: {{ include "dify.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dify.selectorLabels" . | nindent 6 }}
+      app: {{ include "dify.fullname" . }}-knowledge-fs
+  policyTypes: [Ingress]
+  ingress:
+    # Only the Dify control plane and the proxy its requests leave through. Agent sandboxes and
+    # runtimes reach knowledge through the Agent backend, never this service.
+    - from:
+        - podSelector:
+            matchLabels: {{ include "dify.selectorLabels" . | nindent 14 }}
+            matchExpressions:
+              - key: app
+                operator: In
+                values: {{ include "dify.knowledgeFs.clients" . | fromJsonArray | toYaml | nindent 18 }}
+      ports:
+        - port: 8787
+          protocol: TCP
+{{- end }}

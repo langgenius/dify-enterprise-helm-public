@@ -1,0 +1,57 @@
+{{- if and (not .Values.sandboxGateway.enabled) .Values.agentBackend.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ template "dify.fullname" . }}-agent-runtime-netpol
+  labels:
+{{- include "dify.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+{{- include "dify.selectorLabels" . | nindent 6 }}
+      app: {{ template "dify.fullname" . }}-agent-runtime
+  policyTypes:
+    - Egress
+    - Ingress
+  egress:
+    # Allow DNS resolution
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchExpressions:
+              - key: k8s-app
+                operator: In
+                values: ["kube-dns", "coredns"]
+    # Allow access to agent-backend
+    - ports:
+        - port: 5050
+          protocol: TCP
+      to:
+        - podSelector:
+            matchLabels:
+              app: {{ template "dify.fullname" . }}-agent-backend
+    # Allow access to sandbox SSRF proxy only
+    - ports:
+        - port: 3128
+          protocol: TCP
+      to:
+        - podSelector:
+            matchLabels:
+              app: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy
+  ingress:
+    # Allow agent-backend to reach shellctl port
+    - ports:
+        - port: 5004
+          protocol: TCP
+      from:
+        - podSelector:
+            matchLabels:
+              app: {{ template "dify.fullname" . }}-agent-backend
+{{- end }}

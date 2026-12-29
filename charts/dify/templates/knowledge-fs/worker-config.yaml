@@ -1,0 +1,15 @@
+{{- if .Values.knowledgeFs.enabled }}
+{{- $worker := .Values.knowledgeFs.worker | default dict }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dify.fullname" . }}-knowledge-fs-worker-config
+data:
+  # Lifecycle commands and legacy dataset upgrades. Both need the prefork pool.
+  CELERY_QUEUES: "knowledge_fs_lifecycle,knowledge_fs_upgrade"
+  CELERY_WORKER_QUEUES: "knowledge_fs_lifecycle,knowledge_fs_upgrade"
+  CELERY_WORKER_POOL: "prefork"
+  CELERY_WORKER_AMOUNT: {{ $worker.celeryWorkerAmount | default 1 | quote }}
+  SQLALCHEMY_POOL_SIZE: {{ ($worker.db).poolSize | default 250 | quote }}
+  SQLALCHEMY_POOL_RECYCLE: {{ ($worker.db).poolRecycle | default 3600 | quote }}
+{{- end }}

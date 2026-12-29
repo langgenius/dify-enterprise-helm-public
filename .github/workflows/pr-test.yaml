@@ -1,0 +1,46 @@
+name: PR Lint & Test
+
+on:
+  pull_request:
+    branches:
+      - main
+
+env:
+  # helm-unittest's plugin.yaml uses `platformHooks`, only supported from Helm v3.18.10+
+  HELM_VERSION: v3.19.0
+  HELM_UNITTEST_VERSION: 1.1.2
+
+jobs:
+  lint-and-test:
+    name: Lint & Unit Test Chart
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install helm-unittest plugin
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version ${{ env.HELM_UNITTEST_VERSION }}
+
+      - name: Configure Helm repositories
+        run: |
+          helm repo add bitnami https://charts.bitnami.com/bitnami
+          helm repo add weaviate https://weaviate.github.io/weaviate-helm
+          helm repo add qdrant https://qdrant.github.io/qdrant-helm
+          helm repo update
+
+      - name: Build chart dependencies
+        run: helm dependency build ./charts/dify
+
+      - name: Run helm lint
+        run: make lint
+
+      - name: Run helm unittest
+        run: make test

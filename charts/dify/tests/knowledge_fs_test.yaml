@@ -1,0 +1,454 @@
+suite: Enterprise KnowledgeFS deployment
+release:
+  name: dify
+  namespace: production
+templates:
+  - "**/*.yaml"
+set:
+  knowledgeFs.enabled: true
+  knowledgeFs.image.tag: release-under-test
+  knowledgeFs.capability.signingKid: kid-2026
+  knowledgeFs.capability.signingPrivateKey: test-private-key
+  knowledgeFs.capability.publicJwks: '{"keys":[{"kid":"kid-2026"}]}'
+  knowledgeFs.durableDeletionHmacKey: dGVzdC1kdXJhYmxlLWRlbGV0aW9uLWhtYWMta2V5LTMy
+  externalDatabase.host: pg.internal
+  externalDatabase.user: dify
+  externalDatabase.password: "p@ss/w ord"
+
+tests:
+  - it: emits no KnowledgeFS resources when disabled
+    templates:
+      - knowledge-fs/deployment.yaml
+      - knowledge-fs/native-workers.yaml
+      - knowledge-fs/migrate.yaml
+      - knowledge-fs/migrate-secret.yaml
+      - knowledge-fs/migrate-secret-ext.yaml
+      - knowledge-fs/networkpolicy.yaml
+      - knowledge-fs/secret.yaml
+      - knowledge-fs/secret-ext.yaml
+      - knowledge-fs/service.yaml
+      - knowledge-fs/worker-config.yaml
+      - knowledge-fs/worker-deployment.yaml
+    set:
+      knowledgeFs.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: connects each Dify client to the cluster-internal service with integrated provisioning
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+      - worker/worker-beat-config.yaml
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            KNOWLEDGE_FS_BASE_URL: http://dify-knowledge-fs-svc.production.svc.cluster.local:8787
+            KNOWLEDGE_FS_ALLOW_INSECURE_HTTP: "true"
+            KNOWLEDGE_FS_ENABLED: "true"
+            KNOWLEDGE_FS_CAPABILITY_V2_ENABLED: "true"
+            KNOWLEDGE_FS_LIFECYCLE_WORKER_ENABLED: "true"
+            KNOWLEDGE_FS_INTEGRATED_PROVISION_READY: "true"
+            KNOWLEDGE_FS_LEGACY_ACL_FREEZE_READY: "true"
+
+  - it: migrates the database before rollout with a dedicated hook-scoped Secret
+    templates:
+      - knowledge-fs/migrate.yaml
+      - knowledge-fs/migrate-secret.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+        template: knowledge-fs/migrate.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: langgenius/dify-ee-knowledge-fs:release-under-test
+        template: knowledge-fs/migrate.yaml
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [node, migrate.mjs]
+        template: knowledge-fs/migrate.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: dify-knowledge-fs-migrate-secret
+                  key: DATABASE_URL
+        template: knowledge-fs/migrate.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+        template: knowledge-fs/migrate-secret.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+        template: knowledge-fs/migrate-secret.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+        template: knowledge-fs/migrate-secret.yaml
+      - equal:
+          path: data.DATABASE_URL
+          value: postgresql://dify:p%40ss%2Fw%20ord@pg.internal:5432/knowledge_fs?sslmode=require
+          decodeBase64: true
+        template: knowledge-fs/migrate-secret.yaml
+      - notExists:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_PUBLIC_JWKS
+        template: knowledge-fs/migrate-secret.yaml
+      - notExists:
+          path: data.DURABLE_DELETION_HMAC_KEY_BASE64
+        template: knowledge-fs/migrate-secret.yaml
+
+  - it: builds the runtime Secret as a normal Helm-managed resource
+    template: knowledge-fs/secret.yaml
+    asserts:
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: data.DATABASE_URL
+          value: postgresql://dify:p%40ss%2Fw%20ord@pg.internal:5432/knowledge_fs?sslmode=require
+          decodeBase64: true
+      - equal:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_PUBLIC_JWKS
+          value: '{"keys":[{"kid":"kid-2026"}]}'
+          decodeBase64: true
+      - equal:
+          path: data.DURABLE_DELETION_HMAC_KEY_BASE64
+          value: dGVzdC1kdXJhYmxlLWRlbGV0aW9uLWhtYWMta2V5LTMy
+          decodeBase64: true
+      - notExists:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_PRIVATE_KEY_PEM
+
+  - it: uses the dedicated database name and credentials when supplied
+    template: knowledge-fs/secret.yaml
+    set:
+      externalDatabase.databases.knowledge_fs: kfs_prod
+      externalDatabase.databaseCredentials.knowledge_fs.user: kfs_app
+      externalDatabase.databaseCredentials.knowledge_fs.password: kfs-secret
+      externalDatabase.dialectOptions.postgres.sslMode: verify-full
+    asserts:
+      - equal:
+          path: data.DATABASE_URL
+          value: postgresql://kfs_app:kfs-secret@pg.internal:5432/kfs_prod?sslmode=verify-full
+          decodeBase64: true
+
+  - it: builds a MySQL URL when the external database is MySQL
+    templates:
+      - knowledge-fs/secret.yaml
+      - knowledge-fs/migrate-secret.yaml
+    set:
+      externalDatabase.engine: mysql
+      externalDatabase.port: 3306
+    asserts:
+      - equal:
+          path: data.DATABASE_URL
+          value: mysql://dify:p%40ss%2Fw%20ord@pg.internal:3306/knowledge_fs?allowPublicKeyRetrieval=true
+          decodeBase64: true
+
+  - it: verifies the MySQL server certificate when TLS is enabled
+    template: knowledge-fs/secret.yaml
+    set:
+      externalDatabase.engine: mysql
+      externalDatabase.port: 3306
+      externalDatabase.dialectOptions.mysql.tls: true
+      externalDatabase.databases.knowledge_fs: kfs_prod
+      externalDatabase.databaseCredentials.knowledge_fs.user: kfs_app
+      externalDatabase.databaseCredentials.knowledge_fs.password: kfs-secret
+    asserts:
+      - equal:
+          path: data.DATABASE_URL
+          value: mysql://kfs_app:kfs-secret@pg.internal:3306/kfs_prod?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D
+          decodeBase64: true
+
+  - it: refuses a database engine KnowledgeFS cannot use
+    template: knowledge-fs/secret.yaml
+    set:
+      externalDatabase.engine: tidb
+    asserts:
+      - failedTemplate:
+          errorMessage: KnowledgeFS metadata requires PostgreSQL or MySQL 8.0.19+. Set externalDatabase.engine to postgres or mysql when knowledgeFs.enabled is true
+
+  - it: requires the capability key pair and the deletion key
+    template: knowledge-fs/secret.yaml
+    set:
+      knowledgeFs.capability.publicJwks: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: knowledgeFs.capability.publicJwks is required when knowledgeFs.enabled is true
+
+  - it: reads the runtime and migration Secrets from the external secret store when it is enabled
+    templates:
+      - knowledge-fs/secret.yaml
+      - knowledge-fs/secret-ext.yaml
+      - knowledge-fs/migrate-secret.yaml
+      - knowledge-fs/migrate-secret-ext.yaml
+    set:
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: vault
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: knowledge-fs/secret.yaml
+      - hasDocuments:
+          count: 0
+        template: knowledge-fs/migrate-secret.yaml
+      - notExists:
+          path: metadata.annotations
+        template: knowledge-fs/secret-ext.yaml
+      - equal:
+          path: spec.target.name
+          value: dify-knowledge-fs-secret
+        template: knowledge-fs/secret-ext.yaml
+      - equal:
+          path: spec.target.template.data.DATABASE_URL
+          value: 'postgresql://dify:{{ index . "externalDatabase.databaseCredentials.knowledge_fs.password" | default (index . "externalDatabase.password") | default "" | urlquery | replace "+" "%20" }}@pg.internal:5432/knowledge_fs?sslmode=require'
+        template: knowledge-fs/secret-ext.yaml
+      - equal:
+          path: spec.target.template.data.KNOWLEDGE_FS_CAPABILITY_V2_PUBLIC_JWKS
+          value: '{{ index . "knowledgeFs.capability.publicJwks" | default "" }}'
+        template: knowledge-fs/secret-ext.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+        template: knowledge-fs/migrate-secret-ext.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+        template: knowledge-fs/migrate-secret-ext.yaml
+      - equal:
+          path: spec.target.name
+          value: dify-knowledge-fs-migrate-secret
+        template: knowledge-fs/migrate-secret-ext.yaml
+      - equal:
+          path: spec.target.template.data.DATABASE_URL
+          value: 'postgresql://dify:{{ index . "externalDatabase.databaseCredentials.knowledge_fs.password" | default (index . "externalDatabase.password") | default "" | urlquery | replace "+" "%20" }}@pg.internal:5432/knowledge_fs?sslmode=require'
+        template: knowledge-fs/migrate-secret-ext.yaml
+
+  - it: gives the signing key to every Dify process through the Secrets they already load
+    templates:
+      - api/api-secret.yaml
+      - worker/worker-secret.yaml
+      - worker/worker-beat-secret.yaml
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_SIGNING_KID
+          value: kid-2026
+          decodeBase64: true
+      - equal:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_PRIVATE_KEY_PEM
+          value: test-private-key
+          decodeBase64: true
+
+  - it: leaves the Dify Secrets unchanged when KnowledgeFS is disabled
+    templates:
+      - api/api-secret.yaml
+      - worker/worker-secret.yaml
+      - worker/worker-beat-secret.yaml
+    set:
+      knowledgeFs.enabled: false
+    asserts:
+      - notExists:
+          path: data.KNOWLEDGE_FS_CAPABILITY_V2_SIGNING_KID
+
+  - it: serves plain HTTP inside the cluster without a TLS sidecar or certificate
+    templates:
+      - knowledge-fs/deployment.yaml
+      - knowledge-fs/service.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+        template: knowledge-fs/deployment.yaml
+      - notExists:
+          path: spec.template.spec.volumes
+        template: knowledge-fs/deployment.yaml
+      - equal:
+          path: spec.ports
+          value: [{name: http, port: 8787, targetPort: http}]
+        template: knowledge-fs/service.yaml
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        template: knowledge-fs/service.yaml
+
+  - it: starts the API as a BullMQ publisher with the public verifier and Dify inner API key
+    template: knowledge-fs/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: langgenius/dify-ee-knowledge-fs:release-under-test
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /ready, port: http}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KNOWLEDGE_BACKGROUND_EXECUTION, value: worker}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KNOWLEDGE_FS_CAPABILITY_V2_PUBLIC_JWKS
+            valueFrom: {secretKeyRef: {name: dify-knowledge-fs-secret, key: KNOWLEDGE_FS_CAPABILITY_V2_PUBLIC_JWKS}}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: UNSTRUCTURED_API_URL, value: "http://dify-unstructured-svc:8000"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DIFY_INNER_API_KEY
+            valueFrom: {secretKeyRef: {name: dify-api-secret, key: INNER_API_KEY_FOR_PLUGIN}}
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+
+  - it: lets the SSRF proxy reach the KnowledgeFS service before denying private networks
+    template: infra/ssrf_proxy/ssrf-proxy-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["squid.conf"]
+          pattern: '(?s)acl dst_knowledge_fs dstdomain -n dify-knowledge-fs-svc\.production\.svc\.cluster\.local\nacl dst_knowledge_fs_port port 8787\nhttp_access allow dst_knowledge_fs dst_knowledge_fs_port\n.*http_access deny private_dst'
+
+  - it: runs a dedicated prefork worker for the control queues even with other workers disabled
+    templates:
+      - knowledge-fs/worker-config.yaml
+      - knowledge-fs/worker-deployment.yaml
+      - worker/worker-secret.yaml
+      - worker/worker-shared-config.yaml
+      - worker/additional-worker-deployment.yaml
+    set:
+      worker.enabled: false
+      additionalWorkers.trigger-worker.enabled: false
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            CELERY_WORKER_QUEUES: knowledge_fs_lifecycle,knowledge_fs_upgrade
+            CELERY_WORKER_POOL: prefork
+            CELERY_WORKER_AMOUNT: "1"
+        template: knowledge-fs/worker-config.yaml
+      - equal:
+          path: metadata.name
+          value: dify-knowledge-fs-worker
+        template: knowledge-fs/worker-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: {configMapRef: {name: dify-knowledge-fs-worker-config}}
+        template: knowledge-fs/worker-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].envFrom
+          content: {secretRef: {name: dify-worker-secret}}
+        template: knowledge-fs/worker-deployment.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/worker-secret.yaml
+      - hasDocuments:
+          count: 1
+        template: worker/worker-shared-config.yaml
+      - hasDocuments:
+          count: 0
+        template: worker/additional-worker-deployment.yaml
+
+  - it: applies the dedicated worker settings
+    templates:
+      - knowledge-fs/worker-config.yaml
+      - knowledge-fs/worker-deployment.yaml
+    set:
+      knowledgeFs.worker.replicas: 3
+      knowledgeFs.worker.celeryWorkerAmount: 4
+      knowledgeFs.worker.extraEnv:
+        - name: LOG_LEVEL
+          value: DEBUG
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+        template: knowledge-fs/worker-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: LOG_LEVEL
+              value: DEBUG
+        template: knowledge-fs/worker-deployment.yaml
+      - equal:
+          path: data.CELERY_WORKER_AMOUNT
+          value: "4"
+        template: knowledge-fs/worker-config.yaml
+
+  - it: rejects worker variables that would change the fixed queues or pool
+    template: knowledge-fs/worker-deployment.yaml
+    set:
+      knowledgeFs.worker.extraEnv:
+        - name: CELERY_WORKER_POOL
+          value: gevent
+    asserts:
+      - failedTemplate:
+          errorMessage: knowledgeFs.worker.extraEnv must not set CELERY_WORKER_POOL; the KnowledgeFS worker queues and pool are fixed by the chart
+
+  - it: admits only the Dify control plane and its proxy to the service
+    template: knowledge-fs/networkpolicy.yaml
+    set:
+      additionalWorkers.dataset-worker.enabled: true
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchExpressions[0]
+          value:
+            key: app
+            operator: In
+            values:
+              - dify-api
+              - dify-api-websocket
+              - dify-worker
+              - dify-worker-beat
+              - dify-knowledge-fs-worker
+              - dify-evaluation-worker
+              - dify-agent-backend
+              - dify-ssrf-proxy
+              - dify-dataset-worker
+              - dify-trigger-worker
+      - notContains:
+          path: spec.ingress[0].from[0].podSelector.matchExpressions[0].values
+          content: dify-agent-runtime
+      - notContains:
+          path: spec.ingress[0].from[0].podSelector.matchExpressions[0].values
+          content: dify-agent-sandbox-ssrf-proxy
+      - equal:
+          path: spec.ingress[0].ports
+          value: [{port: 8787, protocol: TCP}]
+
+  - it: addresses the service by its full name in a custom cluster domain
+    templates:
+      - api/api-config.yaml
+      - infra/ssrf_proxy/ssrf-proxy-config.yaml
+      - infra/ssrf_proxy/agent-sandbox-ssrf-proxy-config.yaml
+    set:
+      global.clusterDomain: corp.internal
+    asserts:
+      - equal:
+          path: data.KNOWLEDGE_FS_BASE_URL
+          value: http://dify-knowledge-fs-svc.production.svc.corp.internal:8787
+        template: api/api-config.yaml
+      - matchRegex:
+          path: data["squid.conf"]
+          pattern: 'acl dst_knowledge_fs dstdomain -n dify-knowledge-fs-svc\.production\.svc\.corp\.internal\n'
+        template: infra/ssrf_proxy/ssrf-proxy-config.yaml
+      - matchRegex:
+          path: data["squid.conf"]
+          pattern: 'append_domain \.production\.svc\.corp\.internal\n'
+        template: infra/ssrf_proxy/agent-sandbox-ssrf-proxy-config.yaml
+
+  - it: applies the configured replicas and pull policy and runs as the image user
+    template: knowledge-fs/deployment.yaml
+    set:
+      knowledgeFs.replicas: 2
+      knowledgeFs.image.pullPolicy: Always
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: Always
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1001

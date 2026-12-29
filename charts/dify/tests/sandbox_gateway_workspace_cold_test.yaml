@@ -1,0 +1,158 @@
+suite: sandbox gateway lifecycle and workspace cold storage
+templates:
+  - sandbox-gateway/sandbox-gateway-config.yaml
+  - sandbox-gateway/sandbox-gateway-deployment.yaml
+  - sandbox-gateway/sandbox-gateway-svc.yaml
+  # Rendered only to satisfy the checksum annotations on the deployment.
+  - sandbox-gateway/sandbox-gateway-secret.yaml
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+  - shared/storage/storage-config.yaml
+  - shared/storage/storage-secret.yaml
+release:
+  name: my-release
+set:
+  sandboxGateway.enabled: true
+  sandboxGateway.runtimeAuth.token: unit-token
+tests:
+  - it: renders canonical workspace_cold defaults without retired keys or optional unset durations
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: false\n      failure_policy: "RETAIN"\n      max_size_bytes: 1073741824\n      timeout: "180s"\n      max_concurrent: 4\n      orphan_sweep_interval: "1800s"\n      oss:\n        key_prefix: "workspace-cold/"\n    home_snapshot:$'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(retention_ttl|max_hot_lifetime):'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(^|\n)\s*(grpc|exec_timeout|dns_policy):'
+
+  - it: renders failurePolicy DELETE, full workspace_cold and provision.max_hot_lifetime overrides alongside home snapshot storage
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.inactiveTtl: "900s"
+      sandboxGateway.reapInterval: "15s"
+      sandboxGateway.provision.sandboxTtl: "7200s"
+      sandboxGateway.provision.maxHotLifetime: "21600s"
+      sandboxGateway.workspaceCold.enabled: true
+      sandboxGateway.workspaceCold.failurePolicy: "DELETE"
+      sandboxGateway.workspaceCold.maxSizeBytes: 5368709120
+      sandboxGateway.workspaceCold.timeout: 120s
+      sandboxGateway.workspaceCold.maxConcurrent: 2
+      sandboxGateway.workspaceCold.retentionTtl: 604800s
+      sandboxGateway.workspaceCold.orphanSweepInterval: 3600s
+      sandboxGateway.workspaceCold.oss.keyPrefix: test-cold/
+      persistence.type: s3
+      persistence.s3.bucketName: test-archive-bucket
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    inactive_ttl: "900s"\n    reap_interval: "15s"\n    provision:\n      sandbox_ttl: "7200s"\n      max_hot_lifetime: "21600s"$'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: true\n      failure_policy: "DELETE"\n      max_size_bytes: 5368709120\n      timeout: "120s"\n      max_concurrent: 2\n      retention_ttl: "604800s"\n      orphan_sweep_interval: "3600s"\n      oss:\n        key_prefix: "test-cold/"\n    home_snapshot:$'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^      storage:\n        type: "s3"\n        bucket: "test-archive-bucket"$'
+
+  - it: passes through 0s sentinel for inactiveTtl and provision.sandboxTtl
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.inactiveTtl: "0s"
+      sandboxGateway.provision.sandboxTtl: "0s"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    inactive_ttl: "0s"$'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^      sandbox_ttl: "0s"$'
+
+  - it: omits optional duration fields when explicitly cleared to empty string
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.provision.maxHotLifetime: ""
+      sandboxGateway.workspaceCold.retentionTtl: ""
+      sandboxGateway.workspaceCold.orphanSweepInterval: ""
+      sandboxGateway.workspaceCold.timeout: ""
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(max_hot_lifetime|retention_ttl|orphan_sweep_interval):'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: false\n      failure_policy: "RETAIN"\n      max_size_bytes: 1073741824\n      max_concurrent: 4\n      oss:\n        key_prefix: "workspace-cold/"\n    home_snapshot:$'
+
+  - it: exposes only HTTP port 8090 on deployment and service without unused gRPC port 9090
+    templates:
+      - sandbox-gateway/sandbox-gateway-deployment.yaml
+      - sandbox-gateway/sandbox-gateway-svc.yaml
+    asserts:
+      - template: sandbox-gateway/sandbox-gateway-deployment.yaml
+        lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+      - template: sandbox-gateway/sandbox-gateway-deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].ports[0]
+          value:
+            name: http
+            containerPort: 8090
+            protocol: TCP
+      - template: sandbox-gateway/sandbox-gateway-svc.yaml
+        lengthEqual:
+          path: spec.ports
+          count: 1
+      - template: sandbox-gateway/sandbox-gateway-svc.yaml
+        equal:
+          path: spec.ports[0]
+          value:
+            name: http
+            port: 8090
+            protocol: TCP
+            targetPort: 8090
+
+  - it: passes through explicit empty/zero/invalid values verbatim for gateway fail-fast validation
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.workspaceCold.failurePolicy: ""
+      sandboxGateway.workspaceCold.maxSizeBytes: 0
+      sandboxGateway.workspaceCold.maxConcurrent: 0
+      sandboxGateway.workspaceCold.timeout: "0s"
+      sandboxGateway.workspaceCold.retentionTtl: "0s"
+      sandboxGateway.workspaceCold.orphanSweepInterval: "0s"
+      sandboxGateway.workspaceCold.oss.keyPrefix: ""
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: false\n      failure_policy: ""\n      max_size_bytes: 0\n      timeout: "0s"\n      max_concurrent: 0\n      retention_ttl: "0s"\n      orphan_sweep_interval: "0s"\n      oss:\n        key_prefix: ""\n    home_snapshot:$'
+
+  - it: passes through unrecognized failurePolicy strings verbatim for gateway fail-fast validation
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.workspaceCold.failurePolicy: "DROP"
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: false\n      failure_policy: "DROP"$'
+
+  - it: falls back to defaults only when workspaceCold fields are unset (null)
+    templates:
+      - sandbox-gateway/sandbox-gateway-config.yaml
+    set:
+      sandboxGateway.workspaceCold.enabled: null
+      sandboxGateway.workspaceCold.failurePolicy: null
+      sandboxGateway.workspaceCold.maxSizeBytes: null
+      sandboxGateway.workspaceCold.maxConcurrent: null
+      sandboxGateway.workspaceCold.oss.keyPrefix: null
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    workspace_cold:\n      enabled: false\n      failure_policy: "RETAIN"\n      max_size_bytes: 1073741824\n      timeout: "180s"\n      max_concurrent: 4\n      orphan_sweep_interval: "1800s"\n      oss:\n        key_prefix: "workspace-cold/"\n    home_snapshot:$'

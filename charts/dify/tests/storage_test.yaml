@@ -1,0 +1,398 @@
+suite: Storage / Persistence Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - shared/storage/storage-config.yaml
+  - shared/storage/storage-secret.yaml
+
+tests:
+  # ── Local Storage ───────────────────────────────────────────────
+  - it: should use local storage ConfigMap
+    set:
+      persistence.type: local
+      persistence.local.mountPath: /data/dify
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "local"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_LOCAL_PATH
+          value: "/data/dify"
+
+  # ── S3 Storage ──────────────────────────────────────────────────
+  - it: should use S3 ConfigMap
+    set:
+      persistence.type: s3
+      persistence.s3.endpoint: "https://s3.us-east-1.amazonaws.com"
+      persistence.s3.bucketName: my-dify-bucket
+      persistence.s3.region: us-east-1
+      persistence.s3.useAwsManagedIam: false
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "s3"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_ENDPOINT
+          value: "https://s3.us-east-1.amazonaws.com"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_BUCKET_NAME
+          value: "my-dify-bucket"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_REGION
+          value: "us-east-1"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_USE_AWS_MANAGED_IAM
+          value: "false"
+
+  - it: should use S3 Secret with access/secret keys
+    set:
+      persistence.type: s3
+      persistence.s3.endpoint: "https://s3.example.com"
+      persistence.s3.bucketName: my-bucket
+      persistence.s3.accessKey: AKIAIOSFODNN7EXAMPLE
+      persistence.s3.secretKey: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+      persistence.s3.useAwsManagedIam: false
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.S3_ACCESS_KEY
+          value: "QUtJQUlPU0ZPRE5ON0VYQU1QTEU="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.S3_SECRET_KEY
+          value: "d0phbHJYVXRuRkVNSS9LN01ERU5HL2JQeFJmaUNZRVhBTVBMRUtFWQ=="
+
+  - it: should not emit S3 Secret keys when AWS managed IAM is used
+    set:
+      persistence.type: s3
+      persistence.s3.endpoint: "https://s3.example.com"
+      persistence.s3.bucketName: my-bucket
+      persistence.s3.useAwsManagedIam: true
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        notExists:
+          path: data.S3_ACCESS_KEY
+      - template: shared/storage/storage-secret.yaml
+        notExists:
+          path: data.S3_SECRET_KEY
+
+  - it: should use S3 with Cloudflare R2 style
+    set:
+      persistence.type: s3
+      persistence.s3.endpoint: "https://xxx.r2.cloudflarestorage.com"
+      persistence.s3.bucketName: my-r2-bucket
+      persistence.s3.region: us-east-1
+      persistence.s3.accessKey: r2-access-key
+      persistence.s3.secretKey: r2-secret-key
+      persistence.s3.useAwsManagedIam: false
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_ENDPOINT
+          value: "https://xxx.r2.cloudflarestorage.com"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.S3_REGION
+          value: "us-east-1"
+
+  # ── Azure Blob Storage ──────────────────────────────────────────
+  - it: should use Azure Blob ConfigMap
+    set:
+      persistence.type: azure-blob
+      persistence.azureBlob.containerName: dify-container
+      persistence.azureBlob.accountUrl: "https://mystorageaccount.blob.core.windows.net"
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "azure-blob"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.AZURE_BLOB_CONTAINER_NAME
+          value: "dify-container"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.AZURE_BLOB_ACCOUNT_URL
+          value: "https://mystorageaccount.blob.core.windows.net"
+
+  - it: should use Azure Blob Secret with account key
+    set:
+      persistence.type: azure-blob
+      persistence.azureBlob.containerName: dify-container
+      persistence.azureBlob.accountUrl: "https://mystorageaccount.blob.core.windows.net"
+      persistence.azureBlob.accountName: mystorageaccount
+      persistence.azureBlob.accountKey: my-account-key
+      persistence.azureBlob.useManagedIdentity: false
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.AZURE_BLOB_ACCOUNT_NAME
+          value: "bXlzdG9yYWdlYWNjb3VudA=="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.AZURE_BLOB_ACCOUNT_KEY
+          value: "bXktYWNjb3VudC1rZXk="
+
+  - it: should use Azure Blob with managed identity
+    set:
+      persistence.type: azure-blob
+      persistence.azureBlob.containerName: dify-container
+      persistence.azureBlob.accountUrl: "https://mystorageaccount.blob.core.windows.net"
+      persistence.azureBlob.accountName: mystorageaccount
+      persistence.azureBlob.useManagedIdentity: true
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.AZURE_BLOB_ACCOUNT_NAME
+          value: "bXlzdG9yYWdlYWNjb3VudA=="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.AZURE_BLOB_ACCOUNT_KEY
+          value: "bWFuYWdlZGlkZW50aXR5"  # base64("managedidentity")
+
+  # ── Aliyun OSS ──────────────────────────────────────────────────
+  - it: should use Aliyun OSS ConfigMap
+    set:
+      persistence.type: aliyun-oss
+      persistence.aliyunOss.bucketName: dify-files
+      persistence.aliyunOss.endpoint: "oss-cn-shanghai-internal.aliyuncs.com"
+      persistence.aliyunOss.region: cn-shanghai
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "aliyun-oss"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.ALIYUN_OSS_BUCKET_NAME
+          value: "dify-files"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.ALIYUN_OSS_ENDPOINT
+          value: "oss-cn-shanghai-internal.aliyuncs.com"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.ALIYUN_OSS_REGION
+          value: "cn-shanghai"
+
+  - it: should use Aliyun OSS Secret
+    set:
+      persistence.type: aliyun-oss
+      persistence.aliyunOss.bucketName: dify-files
+      persistence.aliyunOss.accessKey: aliyun-access-key
+      persistence.aliyunOss.secretKey: aliyun-secret-key
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.ALIYUN_OSS_ACCESS_KEY
+          value: "YWxpeXVuLWFjY2Vzcy1rZXk="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.ALIYUN_OSS_SECRET_KEY
+          value: "YWxpeXVuLXNlY3JldC1rZXk="
+
+  # ── Google Cloud Storage ────────────────────────────────────────
+  - it: should use Google Storage ConfigMap
+    set:
+      persistence.type: google-storage
+      persistence.googleStorage.bucketName: dify-gcs-bucket
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "google-storage"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.GOOGLE_STORAGE_BUCKET_NAME
+          value: "dify-gcs-bucket"
+
+  - it: should use Google Storage Secret
+    set:
+      persistence.type: google-storage
+      persistence.googleStorage.bucketName: dify-gcs-bucket
+      persistence.googleStorage.serviceAccountJson: '{"type":"service_account"}'
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.GOOGLE_STORAGE_SERVICE_ACCOUNT_JSON_BASE64
+          value: "eyJ0eXBlIjoic2VydmljZV9hY2NvdW50In0="
+
+  # ── Tencent COS ─────────────────────────────────────────────────
+  - it: should use Tencent COS ConfigMap
+    set:
+      persistence.type: tencent-cos
+      persistence.tencentCos.bucketName: dify-cos-1234567890
+      persistence.tencentCos.region: ap-guangzhou
+      persistence.tencentCos.scheme: https
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "tencent-cos"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.TENCENT_COS_BUCKET_NAME
+          value: "dify-cos-1234567890"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.TENCENT_COS_REGION
+          value: "ap-guangzhou"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.TENCENT_COS_SCHEME
+          value: "https"
+
+  - it: should use Tencent COS Secret
+    set:
+      persistence.type: tencent-cos
+      persistence.tencentCos.bucketName: dify-cos-1234567890
+      persistence.tencentCos.secretId: tencent-secret-id
+      persistence.tencentCos.secretKey: tencent-secret-key
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.TENCENT_COS_SECRET_ID
+          value: "dGVuY2VudC1zZWNyZXQtaWQ="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.TENCENT_COS_SECRET_KEY
+          value: "dGVuY2VudC1zZWNyZXQta2V5"
+
+  # ── Huawei OBS ──────────────────────────────────────────────────
+  - it: should use Huawei OBS ConfigMap
+    set:
+      persistence.type: huawei-obs
+      persistence.huaweiObs.bucketName: dify-obs-bucket
+      persistence.huaweiObs.server: "obs.cn-north-4.myhuaweicloud.com"
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "huawei-obs"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.HUAWEI_OBS_BUCKET_NAME
+          value: "dify-obs-bucket"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.HUAWEI_OBS_SERVER
+          value: "obs.cn-north-4.myhuaweicloud.com"
+
+  - it: should use Huawei OBS Secret
+    set:
+      persistence.type: huawei-obs
+      persistence.huaweiObs.bucketName: dify-obs-bucket
+      persistence.huaweiObs.accessKey: huawei-access-key
+      persistence.huaweiObs.secretKey: huawei-secret-key
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.HUAWEI_OBS_ACCESS_KEY
+          value: "aHVhd2VpLWFjY2Vzcy1rZXk="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.HUAWEI_OBS_SECRET_KEY
+          value: "aHVhd2VpLXNlY3JldC1rZXk="
+
+  # ── Volcengine TOS ──────────────────────────────────────────────
+  - it: should use Volcengine TOS ConfigMap
+    set:
+      persistence.type: volcengine-tos
+      persistence.volcengineTos.bucketName: dify-tos-bucket
+      persistence.volcengineTos.endpoint: "tos-cn-beijing.volces.com"
+      persistence.volcengineTos.region: cn-beijing
+    asserts:
+      - template: shared/storage/storage-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "volcengine-tos"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.VOLCENGINE_TOS_BUCKET_NAME
+          value: "dify-tos-bucket"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.VOLCENGINE_TOS_ENDPOINT
+          value: "tos-cn-beijing.volces.com"
+      - template: shared/storage/storage-config.yaml
+        equal:
+          path: data.VOLCENGINE_TOS_REGION
+          value: "cn-beijing"
+
+  - it: should use Volcengine TOS Secret
+    set:
+      persistence.type: volcengine-tos
+      persistence.volcengineTos.bucketName: dify-tos-bucket
+      persistence.volcengineTos.accessKey: tos-access-key
+      persistence.volcengineTos.secretKey: tos-secret-key
+    asserts:
+      - template: shared/storage/storage-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.VOLCENGINE_TOS_ACCESS_KEY
+          value: "dG9zLWFjY2Vzcy1rZXk="
+      - template: shared/storage/storage-secret.yaml
+        equal:
+          path: data.VOLCENGINE_TOS_SECRET_KEY
+          value: "dG9zLXNlY3JldC1rZXk="

@@ -1,0 +1,149 @@
+suite: Shared API Runtime Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - api/api-config.yaml
+  - worker/worker-shared-config.yaml
+  - worker/worker-beat-config.yaml
+
+tests:
+  - it: should use Enterprise edition and cleanup defaults in every backend role
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            DEPLOYMENT_EDITION: ENTERPRISE
+            ENABLE_CONVERSATION_CLEANUP_TASK: "true"
+            CONVERSATION_CLEANUP_TASK_INTERVAL: "5"
+            CONVERSATION_CLEANUP_BATCH_SIZE: "100"
+      - notExists:
+          path: data.EDITION
+
+  - it: should configure runtime defaults in the API and all execution workers
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            APP_MAX_EXECUTION_TIME: "3600"
+            WORKFLOW_MAX_EXECUTION_TIME: "3600"
+            UPLOAD_SKILL_FILE_SIZE_LIMIT: "50"
+            PLUGIN_MAX_FILE_SIZE: "52428800"
+            FILE_SCAN_ENABLED: "true"
+            FILE_SCAN_REQUEST_TIMEOUT_SECONDS: "300"
+            FILE_SCAN_MAX_ATTEMPTS: "3"
+            FILE_SCAN_CLEAN_VERDICT_TTL_HOURS: "24"
+            AGENT_BACKEND_BASE_URL: "http://my-release-dify-agent-backend-svc:5050"
+            AGENT_BACKEND_HOME_SNAPSHOT_TIMEOUT_SECONDS: "45"
+            AGENT_BACKEND_BINDING_FILE_DOWNLOAD_TIMEOUT_SECONDS: "240"
+
+  - it: should apply shared runtime overrides to the API and all execution workers
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    set:
+      api.appMaxExecutionTimeSeconds: 4800
+      api.workflowMaxExecutionTimeSeconds: 5400
+      api.limits.uploadSkillFileSize: 0
+      api.limits.pluginFileSize: 104857600
+      api.fileScan.enabled: false
+      api.fileScan.requestTimeoutSeconds: 600
+      api.fileScan.maxAttempts: 5
+      api.fileScan.cleanVerdictTtlHours: 48
+      api.agentBackend.homeSnapshotTimeoutSeconds: 45.5
+      api.agentBackend.bindingFileDownloadTimeoutSeconds: 300.5
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            APP_MAX_EXECUTION_TIME: "4800"
+            WORKFLOW_MAX_EXECUTION_TIME: "5400"
+            UPLOAD_SKILL_FILE_SIZE_LIMIT: "0"
+            PLUGIN_MAX_FILE_SIZE: "104857600"
+            FILE_SCAN_ENABLED: "false"
+            FILE_SCAN_REQUEST_TIMEOUT_SECONDS: "600"
+            FILE_SCAN_MAX_ATTEMPTS: "5"
+            FILE_SCAN_CLEAN_VERDICT_TTL_HOURS: "48"
+            AGENT_BACKEND_HOME_SNAPSHOT_TIMEOUT_SECONDS: "45.5"
+            AGENT_BACKEND_BINDING_FILE_DOWNLOAD_TIMEOUT_SECONDS: "300.5"
+
+  - it: should not emit env vars removed in Dify 1.20.0
+    templates:
+      - api/api-config.yaml
+    asserts:
+      - notExists:
+          path: data.GRAPH_ENGINE_SCALE_UP_THRESHOLD
+      - notExists:
+          path: data.OPS_TRACE_UNIFIED_ENABLED
+      - notExists:
+          path: data.OPS_TRACE_PARENT_CONTEXT_TTL_SECONDS
+      - notExists:
+          path: data.OPS_TRACE_RETRYABLE_DISPATCH_MAX_RETRIES
+
+  - it: should honor cleanup overrides in producers, workers, and Beat
+    set:
+      workerBeat.conversationCleanup.enabled: false
+      workerBeat.conversationCleanup.intervalMinutes: 7
+      workerBeat.conversationCleanup.batchSize: 25
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            ENABLE_CONVERSATION_CLEANUP_TASK: "false"
+            CONVERSATION_CLEANUP_TASK_INTERVAL: "7"
+            CONVERSATION_CLEANUP_BATCH_SIZE: "25"
+
+  - it: should omit Agent Backend client configuration when disabled
+    templates:
+      - api/api-config.yaml
+      - worker/worker-shared-config.yaml
+    set:
+      agentBackend.enabled: false
+    asserts:
+      - notExists:
+          path: data.AGENT_BACKEND_BASE_URL
+      - notExists:
+          path: data.AGENT_BACKEND_HOME_SNAPSHOT_TIMEOUT_SECONDS
+      - notExists:
+          path: data.AGENT_BACKEND_BINDING_FILE_DOWNLOAD_TIMEOUT_SECONDS
+
+  - it: should configure each split worker when the main worker is disabled
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: false
+      api.agentBackend.homeSnapshotTimeoutSeconds: 60
+      additionalWorkers.workflow-worker.enabled: true
+      additionalWorkers.workflow-worker.celeryQueues: workflow
+      additionalWorkers.general-worker.enabled: true
+      additionalWorkers.general-worker.celeryQueues: retention
+      additionalWorkers.trigger-worker.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isSubset:
+          path: data
+          content:
+            AGENT_BACKEND_BASE_URL: "http://my-release-dify-agent-backend-svc:5050"
+            AGENT_BACKEND_HOME_SNAPSHOT_TIMEOUT_SECONDS: "60"
+            AGENT_BACKEND_BINDING_FILE_DOWNLOAD_TIMEOUT_SECONDS: "240"
+
+  - it: should use Community edition when Enterprise is disabled
+    set:
+      enterprise.enabled: false
+    asserts:
+      - equal:
+          path: data.DEPLOYMENT_EDITION
+          value: COMMUNITY
+
+  - it: should use Cloud edition consistently when selected
+    set:
+      enterprise.enabled: false
+      global.edition: CLOUD
+    asserts:
+      - equal:
+          path: data.DEPLOYMENT_EDITION
+          value: CLOUD

@@ -1,0 +1,17 @@
+{{- if and .Values.sandboxGateway.enabled .Values.sandboxGateway.provision.managedByHelm }}
+{{- $ns := .Values.sandboxGateway.namespace | default .Release.Namespace }}
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ .Values.sandboxGateway.warmPoolName }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Name }}
+{{ include "dify.labels" . | indent 4 }}
+spec:
+  updateStrategy:
+    type: Recreate
+  replicas: {{ .Values.sandboxGateway.provision.warmPoolReplicas | default 1 }}
+  sandboxTemplateRef:
+    name: {{ .Values.sandboxGateway.defaultTemplate }}
+{{- end }}

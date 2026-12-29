@@ -1,0 +1,102 @@
+suite: Enterprise Collector Probe Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - enterprise/enterprise-collector-config.yaml
+  - enterprise/enterprise-collector-secret.yaml
+  - enterprise/enterprise-collector-deployment.yaml
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+
+tests:
+  - it: should render default tcpSocket probes on port 4318
+    set:
+      enterpriseCollector.enabled: true
+    asserts:
+      - template: enterprise/enterprise-collector-deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            failureThreshold: 3
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            successThreshold: 1
+            tcpSocket:
+              port: 4318
+            timeoutSeconds: 3
+      - template: enterprise/enterprise-collector-deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            failureThreshold: 3
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            successThreshold: 1
+            tcpSocket:
+              port: 4318
+            timeoutSeconds: 3
+
+  - it: should render custom tcpSocket probes with overridden timing
+    set:
+      enterpriseCollector.enabled: true
+      enterpriseCollector.readinessProbe:
+        failureThreshold: 5
+        initialDelaySeconds: 15
+        periodSeconds: 20
+        successThreshold: 1
+        tcpSocket:
+          port: 14318
+        timeoutSeconds: 5
+      enterpriseCollector.livenessProbe:
+        failureThreshold: 5
+        initialDelaySeconds: 25
+        periodSeconds: 20
+        successThreshold: 1
+        tcpSocket:
+          port: 14318
+        timeoutSeconds: 5
+    asserts:
+      - template: enterprise/enterprise-collector-deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            failureThreshold: 5
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            successThreshold: 1
+            tcpSocket:
+              port: 14318
+            timeoutSeconds: 5
+      - template: enterprise/enterprise-collector-deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            failureThreshold: 5
+            initialDelaySeconds: 25
+            periodSeconds: 20
+            successThreshold: 1
+            tcpSocket:
+              port: 14318
+            timeoutSeconds: 5
+
+  - it: should omit both probes when they are set to null
+    set:
+      enterpriseCollector.enabled: true
+      enterpriseCollector.readinessProbe: null
+      enterpriseCollector.livenessProbe: null
+    asserts:
+      - template: enterprise/enterprise-collector-deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+      - template: enterprise/enterprise-collector-deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+
+  - it: should render no documents when enterprise collector is disabled
+    set:
+      enterpriseCollector.enabled: false
+    asserts:
+      - template: enterprise/enterprise-collector-deployment.yaml
+        hasDocuments:
+          count: 0

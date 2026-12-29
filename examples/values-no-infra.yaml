@@ -1,0 +1,165 @@
+###################################
+# Please replace "dify123456" with your own value
+###################################
+global:
+  edition: "SELF_HOSTED"
+  appSecretKey: 'dify123456'
+  useTLS: false
+  consoleApiDomain: "console.dify.local"
+  consoleWebDomain: "console.dify.local"
+  serviceApiDomain: "api.dify.local"
+  appApiDomain: "app.dify.local"
+  appWebDomain: "app.dify.local"
+  filesDomain: "upload.dify.local"
+  enterpriseDomain: "enterprise.dify.local"
+  dbMigrationEnabled: true
+  rag:
+    etlType: "Unstructured"
+    keywordDataSourceType: "object_storage"
+  integrations:
+    notion:
+      # Notion import configuration, support public and internal
+      integrationType: "internal"
+      clientId: ""
+      clientSecret: ""
+      internalSecret: ""
+
+ingress:
+  enabled: true
+  className: "traefik"
+  annotations: { }
+  # kubernetes.io/tls-acme: "true"
+  tls: [ ]
+
+api:
+  enabled: true
+  replicas: 1
+  innerApi:
+    enabled: true
+    apiKey: "dify123456"
+worker:
+  enabled: true
+  replicas: 1
+web:
+  enabled: true
+  replicas: 1
+sandbox:
+  enabled: true
+  replicas: 1
+  apiKey: "dify123456"
+ssrfProxy:
+  enabled: true
+  replicas: 1
+unstructured:
+  enabled: true
+  replicas: 1
+plugin_daemon:
+  enabled: true
+  apiKey: "dify123456"
+plugin_connector:
+  apiKey: "dify123456"
+  imageRepoPrefix: "docker.io/your-image-repo-prefix"
+  imageRepoType: docker
+enterprise:
+  enabled: true
+  replicas: 1
+  appSecretKey: "dify123456"
+  adminAPIsSecretKeySalt: "dify123456"
+  innerApi:
+    enabled: true
+    apiKey: "dify123456"
+enterpriseFrontend:
+  enabled: true
+  replicas: 1
+
+###################################
+# Persistence Configration
+###################################
+persistence:
+  type: "s3"
+  s3:
+    endpoint: "https://xxx.r2.cloudflarestorage.com"
+    accessKey: "#REPLACE_ME#"
+    secretKey: "#REPLACE_ME#"
+    region: "us-east-1"
+    bucketName: "your-bucket-name"
+    addressType: ""
+
+###################################
+# Mail Configuration
+###################################
+mail:
+  # Mail configuration, support: resend, smtp
+  type: ''
+  # default email sender from email address, if not not given specific address
+  defaultSender: 'YOUR EMAIL FROM (eg: no-reply <no-reply@dify.ai>)'
+  # the api-key for resend (https://resend.com)
+  resend:
+    apiKey: ''
+    apiUrl: https://api.resend.com
+  smtp:
+    server: ''
+    port: 587
+    username: ''
+    password: ''
+    useTLS: false
+
+###################################
+# External database (Postgres/MySQL/TiDB)
+# Supports all components: api, worker, plugin-daemon, enterprise, etc.
+###################################
+externalDatabase:
+  enabled: true
+  # engine: postgres | mysql | tidb
+  engine: "mysql"
+  host: "your-mysql-url.example"
+  # Default ports: postgres=5432, mysql=3306, tidb=4000
+  port: 3306
+  user: "dify"
+  password: "dify123456"
+  timezone: "UTC"
+  # Database names for each component
+  databases:
+    dify: "dify"                       # for api/worker
+    plugin_daemon: "dify_plugin_daemon" # for plugin-daemon
+    enterprise: "enterprise"
+    audit: "audit"
+  # Per-database credentials (optional, override global user/password)
+  databaseCredentials:
+    dify:
+      user: ""
+      password: ""
+    enterprise:
+      user: ""
+      password: ""
+    audit:
+      user: ""
+      password: ""
+    plugin_daemon:
+      user: ""
+      password: ""
+  dialectOptions:
+    mysql:
+      params: "charset=utf8mb4&parseTime=true&loc=UTC"
+      tls: false
+
+###################################
+# External Redis
+###################################
+externalRedis:
+  enabled: true
+  host: "redis.example"
+  port: 6379
+  username: ""
+  password: "dify123456"
+  useSSL: false
+
+###################################
+# External Qdrant
+###################################
+vectorDB:
+  useExternal: true
+  externalType: "qdrant"
+  externalQdrant:
+    endpoint: "http://your-qdrant-cluster-url.qdrant.tech/"
+    apiKey: "#REPLACE_ME#"

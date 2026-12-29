@@ -1,0 +1,86 @@
+suite: Plugin Gateway Config Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - plugin/plugin-gateway-configmap.yaml
+
+tests:
+  - it: should render default 20M body buffer and max body sizes
+    set:
+      plugin_controller.enabled: true
+    asserts:
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_body_buffer_size\\s+20M;"
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_max_body_size\\s+20M;"
+
+  - it: should render body buffer and max body sizes independently
+    set:
+      plugin_controller.enabled: true
+      plugin_connector.gatewayClientBodyBufferSize: 1M
+      plugin_connector.gatewayClientMaxBodySize: 150M
+    asserts:
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_body_buffer_size\\s+1M;"
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_max_body_size\\s+150M;"
+
+  - it: should render numeric 0 max body size instead of the default
+    set:
+      plugin_controller.enabled: true
+      plugin_connector.gatewayClientMaxBodySize: 0
+    asserts:
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_max_body_size\\s+0;"
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        notMatchRegex:
+          path: data["default.conf"]
+          pattern: "client_max_body_size\\s+20M;"
+
+  - it: should keep custom sizes and listen on 8081 when secure is enabled
+    set:
+      plugin_controller.enabled: true
+      plugin_connector.secure: true
+      plugin_connector.gatewayClientBodyBufferSize: 4M
+      plugin_connector.gatewayClientMaxBodySize: 64M
+    asserts:
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "listen 8081;"
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_body_buffer_size\\s+4M;"
+      - template: plugin/plugin-gateway-configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["default.conf"]
+          pattern: "client_max_body_size\\s+64M;"
+
+  - it: should render no documents when plugin controller is disabled
+    set:
+      plugin_controller.enabled: false
+    asserts:
+      - template: plugin/plugin-gateway-configmap.yaml
+        hasDocuments:
+          count: 0

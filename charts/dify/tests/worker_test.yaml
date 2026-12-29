@@ -1,0 +1,236 @@
+suite: Worker Component Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - worker/worker-config.yaml
+  - worker/worker-shared-config.yaml
+  - worker/worker-deployment.yaml
+  - worker/additional-worker-config.yaml
+  - worker/additional-worker-deployment.yaml
+  - worker/evaluation-worker-config.yaml
+  - worker/evaluation-worker-deployment.yaml
+  - worker/worker-secret.yaml
+  - shared/*/*.yaml
+
+tests:
+  # ── Enterprise RBAC ─────────────────────────────────────────────
+  # The worker executes tasks.initialize_created_app_rbac_access_task, which
+  # returns early unless RBAC_ENABLED is true. ENTERPRISE_RBAC_API_URL must be
+  # set alongside it: dify falls back to ENTERPRISE_API_URL (port 8082) when it
+  # is absent, so RBAC calls silently misroute.
+  - it: should inject RBAC config into the worker when enterpriseRbac is enabled
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: true
+      enterpriseRbac.enabled: true
+    asserts:
+      - equal:
+          path: data.RBAC_ENABLED
+          value: "true"
+      - equal:
+          path: data.ENTERPRISE_RBAC_API_URL
+          value: "http://my-release-dify-enterprise-rbac-svc:8086/inner/api"
+
+  - it: should omit RBAC config from the worker when enterpriseRbac is disabled
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: true
+      enterpriseRbac.enabled: false
+    asserts:
+      - isNull:
+          path: data.RBAC_ENABLED
+      - isNull:
+          path: data.ENTERPRISE_RBAC_API_URL
+
+  - it: should keep the app_rbac queue in the worker default queue list
+    templates:
+      - worker/worker-config.yaml
+    set:
+      worker.enabled: true
+    asserts:
+      - matchRegex:
+          path: data.CELERY_QUEUES
+          pattern: "(^|,)app_rbac(,|$)"
+
+  - it: should keep the default Enterprise queues other than evaluation on the main worker
+    templates:
+      - worker/worker-config.yaml
+    set:
+      worker.enabled: true
+    asserts:
+      - equal:
+          path: data.CELERY_QUEUES
+          value: "dataset,priority_dataset,pipeline,priority_pipeline,mail,human_input_delivery,human_input_contact_sync,ops_trace_v2,app_deletion,plugin,workflow_storage,conversation,workflow,workflow_based_app_execution,api_token,schedule_poller,schedule_executor,triggered_workflow_dispatcher,trigger_refresh_executor,retention,enterprise_telemetry,trigger_refresh_publisher,dataset_summary,app_rbac,knowledge_fs_lifecycle"
+      - notMatchRegex:
+          path: data.CELERY_QUEUES
+          pattern: "(^|,)ops_trace(,|$)"
+
+  - it: should configure the dedicated worker for evaluation
+    templates:
+      - worker/evaluation-worker-config.yaml
+    set:
+      evaluation.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker-config
+        equal:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker-config
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker-config
+        isSubset:
+          path: data
+          content:
+            CELERY_QUEUES: evaluation
+            CELERY_WORKER_QUEUES: evaluation
+            CELERY_WORKER_POOL: prefork
+            CELERY_WORKER_AMOUNT: "2"
+
+  - it: should start the dedicated worker with prefork and shared worker credentials
+    templates:
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      worker.enabled: false
+      evaluation.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+        equal:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+        notExists:
+          path: spec.template.spec.containers[0].env
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+        contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: my-release-dify-worker-secret
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+        equal:
+          path: spec.template.spec.containers[0].envFrom[0]
+          value:
+            configMapRef:
+              name: my-release-dify-worker-shared-config
+      - documentSelector:
+          path: metadata.name
+          value: my-release-dify-evaluation-worker
+        equal:
+          path: spec.template.spec.containers[0].envFrom[1]
+          value:
+            configMapRef:
+              name: my-release-dify-evaluation-worker-config
+
+  - it: should pass serviceAccountName to the dedicated worker
+    templates:
+      - worker/evaluation-worker-deployment.yaml
+    set:
+      evaluation.enabled: true
+      evaluation.worker.serviceAccountName: evaluation-sa
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: evaluation-sa
+
+  - it: should configure the internal files URL for the worker
+    templates:
+      - worker/worker-shared-config.yaml
+    asserts:
+      - equal:
+          path: data.INTERNAL_FILES_URL
+          value: "http://my-release-dify-api-svc:5001"
+
+  - it: should configure the internal files URL for additional workers
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: false
+      additionalWorkers.general-worker.enabled: true
+      additionalWorkers.general-worker.celeryQueues: mail
+    asserts:
+      - equal:
+          path: data.INTERNAL_FILES_URL
+          value: "http://my-release-dify-api-svc:5001"
+
+  - it: should inject RBAC config into additional workers when enterpriseRbac is enabled
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: false
+      enterpriseRbac.enabled: true
+      additionalWorkers.general-worker.enabled: true
+      additionalWorkers.general-worker.celeryQueues: "mail,app_rbac"
+    asserts:
+      - equal:
+          path: data.RBAC_ENABLED
+          value: "true"
+      - equal:
+          path: data.ENTERPRISE_RBAC_API_URL
+          value: "http://my-release-dify-enterprise-rbac-svc:8086/inner/api"
+
+  - it: should omit RBAC config from additional workers when enterpriseRbac is disabled
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      worker.enabled: false
+      enterpriseRbac.enabled: false
+      additionalWorkers.general-worker.enabled: true
+      additionalWorkers.general-worker.celeryQueues: "mail,app_rbac"
+    asserts:
+      - isNull:
+          path: data.RBAC_ENABLED
+      - isNull:
+          path: data.ENTERPRISE_RBAC_API_URL
+
+  - it: should keep only worker-specific settings in per-worker ConfigMaps
+    templates:
+      - worker/worker-config.yaml
+      - worker/additional-worker-config.yaml
+      - worker/evaluation-worker-config.yaml
+    set:
+      evaluation.enabled: true
+    asserts:
+      - notExists:
+          path: data.DEPLOYMENT_EDITION
+      - notExists:
+          path: data.CODE_EXECUTION_ENDPOINT
+      - exists:
+          path: data.CELERY_QUEUES
+
+  - it: should mount the shared worker config before the per-worker config
+    templates:
+      - worker/worker-deployment.yaml
+      - worker/additional-worker-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom[0].configMapRef.name
+          value: my-release-dify-worker-shared-config
+
+  - it: should honor global.externalPort in shared worker URLs
+    templates:
+      - worker/worker-shared-config.yaml
+    set:
+      global.externalPort: 8443
+      global.useTLS: true
+      global.consoleApiDomain: console.example.com
+    asserts:
+      - equal:
+          path: data.CONSOLE_API_URL
+          value: "https://console.example.com:8443"

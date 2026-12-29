@@ -1,0 +1,11 @@
+suite: Deployment Edition Validation Tests
+templates:
+  - api/api-config.yaml
+
+tests:
+  - it: should reject an unsupported deployment mode
+    set:
+      global.edition: INVALID
+    asserts:
+      - failedTemplate:
+          errorMessage: global.edition must be SELF_HOSTED or CLOUD

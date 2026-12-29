@@ -1,0 +1,105 @@
+{{- if and (not .Values.sandboxGateway.enabled) .Values.agentBackend.enabled }}
+{{- $customCAEnabled := include "dify.customCA.enabled" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+{{- include "dify.labels" . | nindent 4 }}
+    app: {{ template "dify.fullname" . }}-agent-runtime
+  name: {{ template "dify.fullname" . }}-agent-runtime
+spec:
+  # HA is not supported in this mode
+  replicas: 1
+  selector:
+    matchLabels:
+{{- include "dify.selectorLabels" . | nindent 6 }}
+      app: {{ template "dify.fullname" . }}-agent-runtime
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/agent-runtime/agent-runtime-secret.yaml") . | sha256sum }}
+      labels:
+{{- include "dify.selectorLabels" . | nindent 8 }}
+        app: {{ template "dify.fullname" . }}-agent-runtime
+{{- include "dify.podExtraLabels" . | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecrets }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      {{- if $customCAEnabled }}
+      initContainers:
+      {{ include "dify.customCA.initContainer" . | nindent 6 }}
+      {{- end }}
+      containers:
+      - image: "{{ .Values.agentRuntime.image.repository }}:{{ default .Chart.AppVersion .Values.agentRuntime.image.tag }}"
+        imagePullPolicy: "IfNotPresent"
+        name: {{ template "dify.fullname" . }}-agent-runtime
+        env:
+          - name: SHELLCTL_AUTH_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: {{ template "dify.fullname" . }}-agent-runtime-secret
+                key: SHELLCTL_AUTH_TOKEN
+          - name: HTTP_PROXY
+            value: "http://{{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy-svc.{{ .Release.Namespace }}.svc:3128"
+          - name: HTTPS_PROXY
+            value: "http://{{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy-svc.{{ .Release.Namespace }}.svc:3128"
+          - name: NO_PROXY
+            value: "localhost,127.0.0.1"
+        {{- if .Values.agentRuntime.extraEnv }}
+          {{- toYaml .Values.agentRuntime.extraEnv | nindent 10 }}
+        {{- end }}
+        {{- if $customCAEnabled }}
+        envFrom:
+          - configMapRef:
+              name: {{ include "dify.customCA.configName" . }}
+        {{- end }}
+        ports:
+          - name: http
+            containerPort: 5004
+            protocol: TCP
+        {{- if .Values.agentRuntime.readinessProbe }}
+        readinessProbe:
+          {{- toYaml .Values.agentRuntime.readinessProbe | nindent 12 }}
+        {{- end }}
+        {{- if .Values.agentRuntime.livenessProbe }}
+        livenessProbe:
+          {{- toYaml .Values.agentRuntime.livenessProbe | nindent 12 }}
+        {{- end }}
+        resources:
+          {{- toYaml .Values.agentRuntime.resources | nindent 12 }}
+        {{- if or $customCAEnabled .Values.agentRuntime.extraVolumeMounts }}
+        volumeMounts:
+        {{- if $customCAEnabled }}
+        {{- include "dify.customCA.volumeMount" . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.agentRuntime.extraVolumeMounts }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      {{- if or $customCAEnabled .Values.agentRuntime.extraVolumes }}
+      volumes:
+      {{- if $customCAEnabled }}
+      {{- include "dify.customCA.volume" . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.agentRuntime.extraVolumes }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+      {{- end }}
+    {{- if .Values.agentRuntime.nodeSelector }}
+      nodeSelector:
+{{ toYaml .Values.agentRuntime.nodeSelector | indent 8 }}
+    {{- end }}
+    {{- if .Values.agentRuntime.affinity }}
+      affinity:
+{{ toYaml .Values.agentRuntime.affinity | indent 8 }}
+    {{- end }}
+    {{- if .Values.agentRuntime.tolerations }}
+      tolerations:
+{{ toYaml .Values.agentRuntime.tolerations | indent 8 }}
+    {{- end }}
+{{- end }}

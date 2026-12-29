@@ -1,0 +1,157 @@
+suite: Celery Broker URL Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - shared/celery/celery-secret.yaml
+  - shared/celery/celery-secret-ext.yaml
+
+tests:
+  - it: should default celery broker to redis db 0 for external redis without SSL
+    set:
+      externalRedis.enabled: true
+      externalRedis.useSSL: false
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:redis_pass@redis.example.com:6379/0"
+
+  - it: should default celery broker to redis db 0 for external redis with SSL
+    set:
+      externalRedis.enabled: true
+      externalRedis.useSSL: true
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "rediss://:redis_pass@redis.example.com:6379/0"
+
+  - it: should default celery broker to redis db 0 for internal redis
+    set:
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:dify123456@my-release-redis-master:6379/0"
+
+  - it: should honor celery.brokerDb for external redis without SSL
+    set:
+      celery.brokerDb: 1
+      externalRedis.enabled: true
+      externalRedis.useSSL: false
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:redis_pass@redis.example.com:6379/1"
+
+  - it: should honor celery.brokerDb for external redis with SSL
+    set:
+      celery.brokerDb: 1
+      externalRedis.enabled: true
+      externalRedis.useSSL: true
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "rediss://:redis_pass@redis.example.com:6379/1"
+
+  - it: should honor celery.brokerDb for internal redis
+    set:
+      celery.brokerDb: 1
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:dify123456@my-release-redis-master:6379/1"
+
+  - it: should keep broker db 0 when externalRedis.db differs and brokerDb is unset
+    set:
+      externalRedis.enabled: true
+      externalRedis.useSSL: false
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+      externalRedis.db: 5
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:redis_pass@redis.example.com:6379/0"
+
+  - it: should honor celery.brokerDb independently of externalRedis.db
+    set:
+      celery.brokerDb: 2
+      externalRedis.enabled: true
+      externalRedis.useSSL: false
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: ""
+      externalRedis.password: redis_pass
+      externalRedis.db: 5
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://:redis_pass@redis.example.com:6379/2"
+
+  - it: should url-encode broker credentials in the broker url
+    set:
+      externalRedis.enabled: true
+      externalRedis.useSSL: false
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.username: "user name@example.com"
+      externalRedis.password: "p@ss:w/rd?x=1&y=2 z#q"
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        equal:
+          path: data.CELERY_BROKER_URL
+          decodeBase64: true
+          value: "redis://user%20name%40example.com:p%40ss%3Aw%2Frd%3Fx%3D1%26y%3D2%20z%23q@redis.example.com:6379/0"
+
+  - it: should keep broker url from external secret store when externalSecret is enabled
+    set:
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: my-store
+      celery.brokerDb: 3
+    asserts:
+      - template: shared/celery/celery-secret.yaml
+        hasDocuments:
+          count: 0
+      - template: shared/celery/celery-secret-ext.yaml
+        equal:
+          path: spec.target.template.data.CELERY_BROKER_URL
+          value: '{{ index . "celery.brokerUrl" | default "" }}'

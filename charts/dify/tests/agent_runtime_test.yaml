@@ -1,0 +1,76 @@
+suite: Agent Runtime Deployment Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - agent-runtime/agent-runtime-deployment.yaml
+  - agent-runtime/agent-runtime-secret.yaml
+set:
+  agentBackend.enabled: true
+  sandboxGateway.enabled: false
+
+tests:
+  - it: should render no volumes or volume mounts without extra config
+    templates:
+      - agent-runtime/agent-runtime-deployment.yaml
+    asserts:
+      - isNull:
+          path: spec.template.spec.volumes
+      - isNull:
+          path: spec.template.spec.containers[0].volumeMounts
+
+  - it: should render custom CA and extra volumes and mounts together
+    templates:
+      - agent-runtime/agent-runtime-deployment.yaml
+    set:
+      global.customCA.enabled: true
+      global.customCA.existingSecret: corp-ca
+      agentRuntime.extraVolumes:
+        - name: runtime-data
+          persistentVolumeClaim:
+            claimName: runtime-data
+      agentRuntime.extraVolumeMounts:
+        - name: runtime-data
+          mountPath: /mnt/runtime-data
+          readOnly: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: runtime-data
+            persistentVolumeClaim:
+              claimName: runtime-data
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: custom-ca-combined
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: runtime-data
+            mountPath: /mnt/runtime-data
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: custom-ca-combined
+            mountPath: /etc/dify/custom-ca
+            readOnly: true
+
+  - it: should not render when sandbox gateway is enabled
+    templates:
+      - agent-runtime/agent-runtime-deployment.yaml
+    set:
+      sandboxGateway.enabled: true
+      agentRuntime.extraVolumes:
+        - name: runtime-data
+          persistentVolumeClaim:
+            claimName: runtime-data
+      agentRuntime.extraVolumeMounts:
+        - name: runtime-data
+          mountPath: /mnt/runtime-data
+          readOnly: true
+    asserts:
+      - hasDocuments:
+          count: 0

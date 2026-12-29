@@ -1,0 +1,96 @@
+{{- if .Values.agentBackend.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+{{- include "dify.labels" . | nindent 4 }}
+    app: {{ template "dify.fullname" . }}-agent-backend
+  name: {{ template "dify.fullname" . }}-agent-backend
+spec:
+  replicas: {{ .Values.agentBackend.replicas }}
+  selector:
+    matchLabels:
+{{- include "dify.selectorLabels" . | nindent 6 }}
+      app: {{ template "dify.fullname" . }}-agent-backend
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/agent-backend/agent-backend-config.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/agent-backend/agent-backend-secret.yaml") . | sha256sum }}
+        checksum/shared-redis-config: {{ include (print $.Template.BasePath "/shared/redis/redis-config.yaml") . | sha256sum }}
+        checksum/shared-redis-secret: {{ include (print $.Template.BasePath "/shared/redis/redis-secret.yaml") . | sha256sum }}
+      labels:
+{{- include "dify.selectorLabels" . | nindent 8 }}
+        app: {{ template "dify.fullname" . }}-agent-backend
+{{- include "dify.podExtraLabels" . | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecrets }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      {{- if include "dify.customCA.enabled" . }}
+      initContainers:
+      {{ include "dify.customCA.initContainer" . | nindent 6 }}
+      {{- end }}
+      containers:
+      - image: "{{ .Values.agentBackend.image.repository }}:{{ default .Chart.AppVersion .Values.agentBackend.image.tag }}"
+        imagePullPolicy: "IfNotPresent"
+        name: {{ template "dify.fullname" . }}-agent-backend
+        {{- if .Values.agentBackend.extraEnv }}
+        env:
+          {{- toYaml .Values.agentBackend.extraEnv | nindent 8 }}
+        {{- end }}
+        envFrom:
+          - configMapRef:
+              name: {{ template "dify.fullname" . }}-agent-backend-config
+          - secretRef:
+              name: {{ template "dify.fullname" . }}-agent-backend-secret
+          - configMapRef:
+              name: {{ template "dify.fullname" . }}-shared-redis-config
+          - secretRef:
+              name: {{ template "dify.fullname" . }}-shared-redis-secret
+          {{- if include "dify.customCA.enabled" . }}
+          - configMapRef:
+              name: {{ include "dify.customCA.configName" . }}
+          {{- end }}
+        ports:
+          - name: http
+            containerPort: 5050
+            protocol: TCP
+        {{- if .Values.agentBackend.readinessProbe }}
+        readinessProbe:
+          {{- toYaml .Values.agentBackend.readinessProbe | nindent 12 }}
+        {{- end }}
+        {{- if .Values.agentBackend.livenessProbe }}
+        livenessProbe:
+          {{- toYaml .Values.agentBackend.livenessProbe | nindent 12 }}
+        {{- end }}
+        resources:
+          {{- toYaml .Values.agentBackend.resources | nindent 12 }}
+        {{- if include "dify.customCA.enabled" . }}
+        volumeMounts:
+        {{ include "dify.customCA.volumeMount" . | nindent 8 }}
+        {{- end }}
+    {{- if .Values.agentBackend.serviceAccountName }}
+      serviceAccountName: {{ .Values.agentBackend.serviceAccountName | quote }}
+    {{- end }}
+    {{- if .Values.agentBackend.nodeSelector }}
+      nodeSelector:
+{{ toYaml .Values.agentBackend.nodeSelector | indent 8 }}
+    {{- end }}
+    {{- if .Values.agentBackend.affinity }}
+      affinity:
+{{ toYaml .Values.agentBackend.affinity | indent 8 }}
+    {{- end }}
+    {{- if .Values.agentBackend.tolerations }}
+      tolerations:
+{{ toYaml .Values.agentBackend.tolerations | indent 8 }}
+    {{- end }}
+      {{- if include "dify.customCA.enabled" . }}
+      volumes:
+      {{ include "dify.customCA.volume" . | nindent 6 }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,40 @@
+suite: Plugin Connector Custom CA Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - plugin/plugin-connector-config.yaml
+
+tests:
+  - it: should pass global.customCA to the connector under the protojson key customCa
+    set:
+      plugin_daemon.enabled: true
+      global.customCA.enabled: true
+      global.customCA.existingSecret: corp-ca
+      global.customCA.key: corp.pem
+      global.customCA.mountPath: /opt/ca
+      global.customCA.initImage: registry.example.com/alpine:3.20
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^customCa:\n  existingSecret: "corp-ca"\n  key: "corp.pem"\n  mountPath: "/opt/ca"\n  initImage: "registry.example.com/alpine:3.20"$'
+
+  - it: should not configure custom CA when it is disabled
+    set:
+      plugin_daemon.enabled: true
+      global.customCA.enabled: false
+      global.customCA.existingSecret: corp-ca
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: customCa
+
+  - it: should not configure custom CA when no secret is given
+    set:
+      plugin_daemon.enabled: true
+      global.customCA.enabled: true
+      global.customCA.existingSecret: ""
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: customCa

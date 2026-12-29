@@ -1,0 +1,538 @@
+{{- define "dify.caddy.site_header" }}
+{{- $headers := index (.root.Values.gateway.siteHeaders | default dict) .site | default dict }}
+    header {
+        -Server
+        -X-Powered-By
+        -Via
+        {{- range $name, $value := $headers }}
+        {{ $name }} {{ $value | quote }}
+        {{- end }}
+    }
+    {{- if .root.Values.gateway.trustedProxies }}
+    request_header X-Forwarded-For {client_ip}
+    {{- end }}
+{{- end }}
+
+{{- define "dify.caddy.trusted_proxies" }}
+{{- $proxies := .Values.gateway.trustedProxies }}
+{{- $headers := .Values.gateway.clientIPHeaders }}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])" }}
+{{- $ipv4 := printf `%s(\.%s){3}(/([1-9]|[12][0-9]|3[0-2]))?` $octet $octet }}
+{{- $ipv6 := `[0-9a-fA-F:]*:[0-9a-fA-F:]*(/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?` }}
+{{- range $proxies }}
+  {{- if not (regexMatch (printf `^(%s|%s)$` $ipv4 $ipv6) (toString .)) }}
+    {{- fail (printf "gateway.trustedProxies: %q must be an IP address or a CIDR range that does not cover every address" (toString .)) }}
+  {{- end }}
+{{- end }}
+{{- range $headers }}
+  {{- if not (regexMatch `^[A-Za-z0-9-]+$` (toString .)) }}
+    {{- fail (printf "gateway.clientIPHeaders: %q is not a valid header name" (toString .)) }}
+  {{- end }}
+{{- end }}
+{{- if and $headers (not $proxies) }}
+  {{- fail "gateway.clientIPHeaders requires gateway.trustedProxies" }}
+{{- end }}
+{{- if $proxies }}
+        servers {
+            trusted_proxies static {{ join " " $proxies }}
+            trusted_proxies_strict
+            {{- if $headers }}
+            client_ip_headers {{ join " " $headers }}
+            {{- end }}
+        }
+{{- end }}
+{{- end }}
+
+{{- define "dify.caddy.common_transport" }}
+    reverse_proxy {
+        transport http {
+            dial_timeout {{ .Values.gateway.transport.dialTimeout | default "30s" }}
+            keepalive {{ .Values.gateway.transport.keepalive | default "30s" }}
+            keepalive_interval {{ .Values.gateway.transport.keepaliveInterval | default "30s" }}
+        }
+    }
+{{- end }}
+
+{{- define "dify.caddy.common_log" }}
+    log default {
+        output stdout
+        format filter {
+            fields {
+                {{- if .Values.gateway.log.filterFields }}
+                {{ range .Values.gateway.log.filterFields }}
+                {{ . }}
+                {{ end }}
+                {{- end }}
+            }
+            wrap schema {
+                service gateway
+            }
+        }
+        level INFO
+    }
+{{- end }}
+
+{{- define "dify.caddy.audit" }}
+    dify_audit "{$REDIS_DSN}" 7
+{{- end }}
+
+{{- define "dify.caddy.credential_patcher" }}
+    dify_credential_patcher "{$REDIS_DSN}"
+{{- end }}
+
+{{- define "dify.caddy.rbac_enterprise_gates" }}
+    {{- $name := include "dify.fullname" . }}
+    {{- $rbacSvc := printf "http://%s-enterprise-rbac-svc:8086" $name }}
+    handle /v1/dashboard/api/rbac/* {
+        reverse_proxy {{ $rbacSvc }}
+    }
+{{- end }}
+
+{{- define "dify.caddy.appdeploy_service_api_router" }}
+    dify_appdeploy_service_api_router {
+        enterprise_url {{ printf "http://%s-enterprise-svc:8082" (include "dify.fullname" .) | quote }}
+        inner_secret {env.ENTERPRISE_API_SECRET_KEY}
+        redis_dsn "{$REDIS_DSN}"
+        file_api_url {{ printf "http://%s-api-svc:5001" (include "dify.fullname" .) | quote }}
+    }
+{{- end }}
+
+{{- define "dify.caddy.appdeploy_webapp_router" }}
+    dify_appdeploy_webapp_router {
+        enterprise_url {{ printf "http://%s-enterprise-svc:8082" (include "dify.fullname" .) | quote }}
+        inner_secret {env.ENTERPRISE_API_SECRET_KEY}
+        redis_dsn "{$REDIS_DSN}"
+        dify_url {{ printf "http://%s-api-svc:5001" (include "dify.fullname" .) | quote }}
+    }
+{{- end }}
+
+{{- define "dify.caddy.workflow_deployment_patcher" }}
+    dify_workflow_deployment_patcher {
+        enterprise_url {{ printf "http://%s-enterprise-svc:8082" (include "dify.fullname" .) | quote }}
+        inner_secret {env.ENTERPRISE_API_SECRET_KEY}
+    }
+{{- end }}
+
+{{- define "dify.caddy.deletion_guard" }}
+    dify_deletion_guard {
+        enterprise_url {{ printf "http://%s-enterprise-svc:8082" (include "dify.fullname" .) | quote }}
+        inner_secret {env.ENTERPRISE_API_SECRET_KEY}
+    }
+{{- end }}
+
+{{- if .Values.gateway.enabled }}
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-gateway-config
+  namespace: {{ default "default" .Release.Namespace }}
+data:
+  Caddyfile: |
+    (cors) {
+        @cors_preflight method OPTIONS
+        @allow_origins {
+          {{ if .Values.gateway.allowOrigins }}
+            {{ range $origin := .Values.gateway.allowOrigins }}
+          header Origin {{ $origin }}
+            {{ end }}
+          {{ end }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.consoleApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.enterpriseDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.appApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.appWebDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.filesDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.serviceApiDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.triggerDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          {{- if .Values.global.pluginDaemonDomain }}
+          header Origin {{ include "dify.externalUrl" (dict "domain" .Values.global.pluginDaemonDomain "useTLS" .Values.global.useTLS "port" .Values.global.externalPort) }}
+          {{- end }}
+        }
+        header @allow_origins {
+          defer
+          Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+          Vary Origin
+          Access-Control-Allow-Headers "Content-Type, Authorization, X-CSRF-Token, X-Workspace-Id"
+          Access-Control-Allow-Credentials "true"
+          Access-Control-Allow-Origin {header.origin}
+        }
+        handle @cors_preflight {
+          header {
+            Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE"
+            Access-Control-Max-Age "3600"
+          }
+          respond "" 204
+        }
+    }
+    {{- $name := include "dify.fullname" . }}
+    {{- $pluginManagerPort := "8084" }}
+    {{- $apiSvc := printf "http://%s-api-svc:5001" $name }}
+    {{- $webSvc := printf "http://%s-web-svc:3000" $name }}
+    {{- $socketioSvc := $apiSvc }}
+    {{- if .Values.collaboration.enabled }}
+    {{- $socketioSvc = printf "http://%s-api-websocket-svc:5001" $name }}
+    {{- end }}
+    {{- $entSvc := printf "http://%s-enterprise-svc:8082" $name }}
+    {{- $entAuditSvc := printf "http://%s-enterprise-audit-svc:8083" $name }}
+    {{- $entFrontendSvc := printf "http://%s-enterprise-frontend-svc:3000" $name }}
+    {{- $pluginDaemonSvc := printf "http://%s-plugin-daemon-svc:5002" $name }}
+    {{- $pluginManagerSvc := printf "http://%s-plugin-manager-svc:%s" $name $pluginManagerPort }}
+    {{- $rbacSvc := printf "http://%s-enterprise-rbac-svc:8086" $name }}
+
+    {
+        auto_https off
+        order dify_audit before reverse_proxy
+        order dify_credential_patcher before reverse_proxy
+        {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+        order dify_appdeploy_service_api_router before reverse_proxy
+        order dify_appdeploy_webapp_router before reverse_proxy
+        order dify_workflow_deployment_patcher before reverse_proxy
+        order dify_deletion_guard before reverse_proxy
+        {{- end }}
+        order dify_trace before reverse_proxy
+        {{- template "dify.caddy.trusted_proxies" . }}
+    }
+
+    (gateway_health) {
+        handle /v1/gateway/healthz {
+            respond "OK" 200
+        }
+    }
+
+    {{- /* An empty domain already renders a hostless site. */}}
+    {{- if and .Values.global.consoleApiDomain .Values.global.consoleWebDomain .Values.global.enterpriseDomain .Values.global.appApiDomain .Values.global.appWebDomain .Values.global.filesDomain .Values.global.serviceApiDomain }}
+    http://:3080 {
+        import gateway_health
+        respond 404
+    }
+    {{- end }}
+
+    {{- if and .Values.global.consoleApiDomain .Values.global.consoleWebDomain (eq .Values.global.consoleApiDomain .Values.global.consoleWebDomain) }}
+    http://{{ .Values.global.consoleApiDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "consoleApi") }}
+        {{- template "dify.caddy.common_log" . }}
+        route {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+
+            handle /console/api/workspaces/current/tool-provider/builtin/* {
+                {{- template "dify.caddy.credential_patcher" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /console/api/workspaces/current/model-providers* {
+                {{- template "dify.caddy.credential_patcher" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+            @workflowDeploymentList {
+                method GET
+                path_regexp workflow_deployment_list ^/console/api/apps/[^/]+/workflows$
+            }
+            handle @workflowDeploymentList {
+                {{- template "dify.caddy.workflow_deployment_patcher" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+            @appDeployGuardedDelete {
+                method DELETE
+                path_regexp app_deploy_guarded_delete ^/console/api/apps/[^/]+(/workflows/[^/]+)?$
+            }
+            handle @appDeployGuardedDelete {
+                {{- template "dify.caddy.deletion_guard" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            handle /console/api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /console/api/account/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /console/api/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- if .Values.api.openapi.enabled }}
+            handle /openapi/v1/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            handle /v1/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /api/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /e/* {
+                reverse_proxy {{ $pluginDaemonSvc }} {
+                    header_up Dify-Hook-Url {http.request.scheme}://{host}{uri}
+                }
+            }
+            handle /files/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            @socketio path /socket.io /socket.io/*
+            handle @socketio {
+                reverse_proxy {{ $socketioSvc }}
+            }
+            handle {
+                reverse_proxy {{ $webSvc }}
+            }
+        }
+        encode zstd gzip
+        {{- template "dify.caddy.common_transport" . }}
+    }
+    {{- else }}
+    http://{{ .Values.global.consoleApiDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "consoleApi") }}
+        {{- template "dify.caddy.common_log" . }}
+        route {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+            {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+            @workflowDeploymentList {
+                method GET
+                path_regexp workflow_deployment_list ^/console/api/apps/[^/]+/workflows$
+            }
+            handle @workflowDeploymentList {
+                {{- template "dify.caddy.workflow_deployment_patcher" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+            @appDeployGuardedDelete {
+                method DELETE
+                path_regexp app_deploy_guarded_delete ^/console/api/apps/[^/]+(/workflows/[^/]+)?$
+            }
+            handle @appDeployGuardedDelete {
+                {{- template "dify.caddy.deletion_guard" . }}
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            handle /console/api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /console/api/account/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /console/api/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- if .Values.api.openapi.enabled }}
+            handle /openapi/v1/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            {{- end }}
+            handle /v1/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /api/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            handle /e/* {
+                reverse_proxy {{ $pluginDaemonSvc }} {
+                    header_up Dify-Hook-Url {http.request.scheme}://{host}{uri}
+                }
+            }
+            handle /files/* {
+                reverse_proxy {{ $apiSvc }}
+            }
+            @socketio path /socket.io /socket.io/*
+            handle @socketio {
+                reverse_proxy {{ $socketioSvc }}
+            }
+        }
+        encode zstd gzip
+        {{- template "dify.caddy.common_transport" . }}
+    }
+
+    http://{{ .Values.global.consoleWebDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "consoleWeb") }}
+        route {
+            dify_trace
+            handle {
+                reverse_proxy {{ $webSvc }}
+            }
+            encode zstd gzip
+            {{- template "dify.caddy.common_transport" . }}
+        }
+    }
+    {{- end }}
+
+    http://{{ .Values.global.enterpriseDomain }}:3080 {
+        import gateway_health
+        import cors {header.origin}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "enterprise") }}
+        {{- template "dify.caddy.common_log" . }}
+        route {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+            handle /v1/audit/* {
+                reverse_proxy {{ $entAuditSvc }}
+            }
+            {{- if .Values.enterpriseRbac.enabled }}
+            {{- template "dify.caddy.rbac_enterprise_gates" . }}
+            {{- end }}
+            handle /admin-api/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /scim/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /v1/plugin-manager/* {
+                reverse_proxy {{ $pluginManagerSvc }}
+            }
+            handle /console/api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /api/enterprise/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /v1/* {
+                reverse_proxy {{ $entSvc }}
+            }
+            handle /* {
+                reverse_proxy {{ $entFrontendSvc }}
+            }
+        }
+        encode zstd gzip
+        {{- template "dify.caddy.common_transport" . }}
+    }
+
+    {{- if and .Values.global.appApiDomain .Values.global.appWebDomain (eq .Values.global.appApiDomain .Values.global.appWebDomain) }}
+    http://{{ .Values.global.appApiDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "appApi") }}
+        handle /api/enterprise/* {
+            dify_trace
+            reverse_proxy {{ $entSvc }}
+        }
+        {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+        handle /api/environment/* {
+            dify_trace
+            {{- template "dify.caddy.appdeploy_webapp_router" . }}
+            reverse_proxy {vars.dify_upstream}
+        }
+        {{- end }}
+        handle /api/* {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+            reverse_proxy {{ $apiSvc }}
+        }
+        handle /files/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+        handle {
+            reverse_proxy {{ $webSvc }}
+        }
+    }
+    {{- else }}
+    http://{{ .Values.global.appApiDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "appApi") }}
+        handle /api/enterprise/* {
+            reverse_proxy {{ $entSvc }}
+        }
+        {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+        handle /api/environment/* {
+            dify_trace
+            {{- template "dify.caddy.appdeploy_webapp_router" . }}
+            reverse_proxy {vars.dify_upstream}
+        }
+        {{- end }}
+        handle /api/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+    }
+
+    http://{{ .Values.global.appWebDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "appWeb") }}
+        handle /* {
+            reverse_proxy {{ $webSvc }}
+        }
+    }
+    {{- end }}
+
+    http://{{ .Values.global.filesDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "files") }}
+        handle /files/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+    }
+
+    http://{{ .Values.global.serviceApiDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "serviceApi") }}
+        handle /mcp/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+        {{- if .Values.api.openapi.enabled }}
+        handle /openapi/v1/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+        {{- end }}
+        # MCP OAuth discovery (RFC 8414, RFC 9728).
+        handle /.well-known/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+        handle /v2/* {
+            {{- if and .Values.enterprise.enabled .Values.enterprise.innerApi.enabled }}
+            {{- template "dify.caddy.appdeploy_service_api_router" . }}
+            uri replace /v2/ /v1/
+            reverse_proxy {vars.dify_upstream}
+            {{- else }}
+            respond "Enterprise inner API is required" 503
+            {{- end }}
+        }
+        handle /v1/* {
+            reverse_proxy {{ $apiSvc }}
+        }
+    }
+
+    {{- if .Values.global.triggerDomain }}
+    http://{{ .Values.global.triggerDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "trigger") }}
+        route {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+            handle {
+                reverse_proxy {{ $apiSvc }}
+            }
+        }
+        encode zstd gzip
+        {{- template "dify.caddy.common_transport" . }}
+    }
+    {{- end }}
+
+    {{- if .Values.global.pluginDaemonDomain }}
+    http://{{ .Values.global.pluginDaemonDomain }}:3080 {
+        import gateway_health
+        {{- template "dify.caddy.common_log" . }}
+        {{- template "dify.caddy.site_header" (dict "root" . "site" "pluginDaemon") }}
+        route {
+            dify_trace
+            {{- template "dify.caddy.audit" . }}
+            handle {
+                reverse_proxy {{ $pluginDaemonSvc }}
+            }
+        }
+    }
+    {{- end }}
+{{- end }}

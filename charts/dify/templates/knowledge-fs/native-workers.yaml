@@ -1,0 +1,49 @@
+{{- if .Values.knowledgeFs.enabled -}}
+{{- $kfs := .Values.knowledgeFs -}}
+{{- $workers := $kfs.nativeWorkers -}}
+{{- $apiPool := 10 -}}
+{{- $fixed := list "KNOWLEDGE_BACKGROUND_EXECUTION" "DIFY_ROOT_KNOWLEDGE_BACKGROUND_EXECUTION_OVERRIDE"
+    "KNOWLEDGE_QUEUE_REDIS_URL" "KNOWLEDGE_QUEUE_PREFIX" "KNOWLEDGE_PRIORITY_DOCUMENT_QUEUE"
+    "KNOWLEDGE_WORKER_ROLE" "KNOWLEDGE_WORKER_CONCURRENCY" "KNOWLEDGE_WORKER_SHUTDOWN_TIMEOUT_MS"
+    "KNOWLEDGE_WORKER_POSTGRES_CONNECTION_BUDGET" "KNOWLEDGE_WORKER_POSTGRES_POOL_MAX"
+    "KNOWLEDGE_DATABASE_REPOSITORIES" "KNOWLEDGE_DOCUMENT_COMPILATION_RUNTIME" -}}
+{{- range $kfs.extraEnv -}}
+  {{- if has .name $fixed -}}
+    {{- fail (printf "knowledgeFs.extraEnv must not set %s because the chart manages the BullMQ topology" .name) -}}
+  {{- end -}}
+  {{- if eq .name "POSTGRES_POOL_MAX" -}}
+    {{- if not (regexMatch "^[1-9][0-9]*$" (toString .value)) -}}
+      {{- fail "POSTGRES_POOL_MAX must be a positive integer for the KnowledgeFS connection budget" -}}
+    {{- end -}}
+    {{- $apiPool = int .value -}}
+  {{- end -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[0-9]+$" (toString $workers.poolMax))) (lt (int $workers.poolMax) 2) (gt (int $workers.poolMax) 1000) -}}
+  {{- fail "knowledgeFs.nativeWorkers.poolMax must be an integer from 2 to 1000" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[0-9]+$" (toString $workers.connectionBudget))) (lt (int $workers.connectionBudget) 2) (gt (int $workers.connectionBudget) 10000) -}}
+  {{- fail "knowledgeFs.nativeWorkers.connectionBudget must be an integer from 2 to 10000" -}}
+{{- end -}}
+{{- $reserved := mul $apiPool $kfs.replicas -}}
+{{- range $key := list "document" "source" "research" "maintenance" "dispatch" "priorityDocument" -}}
+  {{- $settings := get $workers.roles $key -}}
+  {{- $role := kebabcase $key -}}
+  {{- if or (not (regexMatch "^[0-9]+$" (toString $settings.replicas))) (and (ne $key "priorityDocument") (lt (int $settings.replicas) 1)) -}}
+    {{- fail (printf "Invalid knowledgeFs.nativeWorkers.roles.%s.replicas. Only priorityDocument may be zero" $key) -}}
+  {{- end -}}
+  {{- if or (not (regexMatch "^[0-9]+$" (toString $settings.concurrency))) (lt (int $settings.concurrency) 1) (gt (int $settings.concurrency) 16) -}}
+    {{- fail (printf "knowledgeFs.nativeWorkers.roles.%s.concurrency must be an integer from 1 to 16" $key) -}}
+  {{- end -}}
+  {{- if gt (int $settings.replicas) 0 -}}
+    {{- if gt (mul 2 $settings.concurrency) (int64 $workers.connectionBudget) -}}
+      {{- fail (printf "KnowledgeFS %s requires at least two database connections per concurrent engine" $role) -}}
+    {{- end -}}
+    {{- $reserved = add $reserved (mul $settings.replicas $workers.connectionBudget) }}
+---
+{{ include "dify.knowledgeFs.runtime" (dict "root" $ "role" $role "config" $settings) }}
+  {{- end }}
+{{- end }}
+{{- if gt $reserved (int64 $kfs.databaseConnectionBudget) -}}
+  {{- fail (printf "KnowledgeFS reserves %d connections, exceeding knowledgeFs.databaseConnectionBudget (%v)" $reserved $kfs.databaseConnectionBudget) -}}
+{{- end -}}
+{{- end }}

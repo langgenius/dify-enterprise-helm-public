@@ -1,0 +1,7 @@
+.idea
+output.yaml
+*.tgz
+dist/
+values/
+.DS_Store
+.worktrees/

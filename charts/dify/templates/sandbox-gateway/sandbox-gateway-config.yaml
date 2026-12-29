@@ -1,0 +1,129 @@
+{{- if .Values.sandboxGateway.enabled }}
+{{- $ns := .Values.sandboxGateway.namespace | default .Release.Namespace }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "dify.fullname" . }}-sandbox-gateway-config
+data:
+  config.yaml: |
+    server:
+      http:
+        addr: 0.0.0.0
+        port: 8090
+        timeout: {{ .Values.sandboxGateway.serverTimeout | quote }}
+      sandbox_gateway:
+        namespace: {{ $ns | quote }}
+        default_template: {{ .Values.sandboxGateway.defaultTemplate | quote }}
+        warm_pool_name: {{ .Values.sandboxGateway.warmPoolName | quote }}
+        inner_api_secret_key: ${SANDBOX_INNER_API_SECRET_KEY:}
+        sandbox_ready_timeout: {{ .Values.sandboxGateway.sandboxReadyTimeout | quote }}
+        inactive_ttl: {{ .Values.sandboxGateway.inactiveTtl | default "360s" | quote }}
+        reap_interval: {{ .Values.sandboxGateway.reapInterval | default "30s" | quote }}
+        provision:
+          sandbox_ttl: {{ .Values.sandboxGateway.provision.sandboxTtl | default "1800s" | quote }}
+          {{- if .Values.sandboxGateway.provision.maxHotLifetime }}
+          max_hot_lifetime: {{ .Values.sandboxGateway.provision.maxHotLifetime | quote }}
+          {{- end }}
+        runtime:
+          port: {{ .Values.sandboxGateway.runtimePort | default 5004 }}
+          auth_token: ${SANDBOX_RUNTIME_AUTH_TOKEN:}
+        {{- $cold := .Values.sandboxGateway.workspaceCold | default dict }}
+        {{- $coldOss := $cold.oss | default dict }}
+        {{- $coldEnabled := ternary false $cold.enabled (kindIs "invalid" $cold.enabled) }}
+        {{- $coldFailurePolicy := ternary "RETAIN" $cold.failurePolicy (kindIs "invalid" $cold.failurePolicy) }}
+        {{- $coldMaxSizeBytes := ternary 1073741824 $cold.maxSizeBytes (kindIs "invalid" $cold.maxSizeBytes) }}
+        {{- $coldMaxConcurrent := ternary 4 $cold.maxConcurrent (kindIs "invalid" $cold.maxConcurrent) }}
+        {{- $coldOssKeyPrefix := ternary "workspace-cold/" $coldOss.keyPrefix (kindIs "invalid" $coldOss.keyPrefix) }}
+        workspace_cold:
+          enabled: {{ $coldEnabled }}
+          failure_policy: {{ $coldFailurePolicy | quote }}
+          max_size_bytes: {{ $coldMaxSizeBytes | int64 }}
+          {{- if $cold.timeout }}
+          timeout: {{ $cold.timeout | quote }}
+          {{- end }}
+          max_concurrent: {{ $coldMaxConcurrent | int }}
+          {{- if $cold.retentionTtl }}
+          retention_ttl: {{ $cold.retentionTtl | quote }}
+          {{- end }}
+          {{- if $cold.orphanSweepInterval }}
+          orphan_sweep_interval: {{ $cold.orphanSweepInterval | quote }}
+          {{- end }}
+          oss:
+            key_prefix: {{ $coldOssKeyPrefix | quote }}
+        home_snapshot:
+          enabled: {{ .Values.sandboxGateway.homeSnapshot.enabled }}
+          key_prefix: {{ .Values.sandboxGateway.homeSnapshot.keyPrefix | default "home-snapshots/" | quote }}
+          max_size_bytes: {{ .Values.sandboxGateway.homeSnapshot.maxSizeBytes | default 67108864 | int64 }}
+          max_concurrent: {{ .Values.sandboxGateway.homeSnapshot.maxConcurrent | default 4 }}
+          snapshot_timeout: {{ .Values.sandboxGateway.homeSnapshot.snapshotTimeout | default "30s" | quote }}
+          {{- with .Values.sandboxGateway.homeSnapshot.excludes }}
+          excludes:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $bucket := "" }}
+          {{- with .Values.persistence }}
+          {{- if eq .type "s3" }}{{- $bucket = .s3.bucketName }}
+          {{- else if eq .type "azure-blob" }}{{- $bucket = .azureBlob.containerName }}
+          {{- else if eq .type "aliyun-oss" }}{{- $bucket = .aliyunOss.bucketName }}
+          {{- else if eq .type "google-storage" }}{{- $bucket = .googleStorage.bucketName }}
+          {{- else if eq .type "tencent-cos" }}{{- $bucket = .tencentCos.bucketName }}
+          {{- else if eq .type "huawei-obs" }}{{- $bucket = .huaweiObs.bucketName }}
+          {{- else if eq .type "volcengine-tos" }}{{- $bucket = .volcengineTos.bucketName }}
+          {{- end }}
+          {{- end }}
+          storage:
+            type: {{ .Values.persistence.type | quote }}
+            bucket: {{ $bucket | quote }}
+            s3:
+              endpoint: ${S3_ENDPOINT:}
+              region: ${S3_REGION:}
+              access_key: ${S3_ACCESS_KEY:}
+              secret_key: ${S3_SECRET_KEY:}
+              use_aws: {{ .Values.persistence.s3.useAwsS3 }}
+              use_iam_role: ${S3_USE_AWS_MANAGED_IAM:false}
+              use_path_style: true
+            azure_blob:
+              connection_string: ${AZURE_BLOB_CONNECTION_STRING:}
+              use_managed_identity: {{ .Values.persistence.azureBlob.useManagedIdentity }}
+              service_url: ${AZURE_BLOB_ACCOUNT_URL:}
+            gcs:
+              credentials_b64: ${GOOGLE_STORAGE_SERVICE_ACCOUNT_JSON_BASE64:}
+            aliyun_oss:
+              region: ${ALIYUN_OSS_REGION:}
+              endpoint: ${ALIYUN_OSS_ENDPOINT:}
+              access_key: ${ALIYUN_OSS_ACCESS_KEY:}
+              secret_key: ${ALIYUN_OSS_SECRET_KEY:}
+            tencent_cos:
+              region: ${TENCENT_COS_REGION:}
+              secret_id: ${TENCENT_COS_SECRET_ID:}
+              secret_key: ${TENCENT_COS_SECRET_KEY:}
+            huawei_obs:
+              server: ${HUAWEI_OBS_SERVER:}
+              access_key: ${HUAWEI_OBS_ACCESS_KEY:}
+              secret_key: ${HUAWEI_OBS_SECRET_KEY:}
+            volcengine_tos:
+              region: ${VOLCENGINE_TOS_REGION:}
+              endpoint: ${VOLCENGINE_TOS_ENDPOINT:}
+              access_key: ${VOLCENGINE_TOS_ACCESS_KEY:}
+              secret_key: ${VOLCENGINE_TOS_SECRET_KEY:}
+      data:
+        redis:
+          mode: ${REDIS_MODE:standalone}
+          standalone:
+            addr: ${REDIS_HOST:localhost}
+            port: ${REDIS_PORT:6379}
+          sentinel:
+            addrs: ${REDIS_SENTINEL_ADDRS:}
+            service_name: ${REDIS_SENTINEL_SERVICE_NAME:}
+            sentinel_username: ${REDIS_SENTINEL_USERNAME:}
+            sentinel_password: ${REDIS_SENTINEL_PASSWORD:}
+          common:
+            username: ${REDIS_USERNAME:}
+            password: ${REDIS_PASSWORD:}
+            db: ${REDIS_DB:0}
+            use_ssl: ${REDIS_USE_SSL:false}
+            read_timeout: ${REDIS_READ_TIMEOUT:1s}
+            write_timeout: ${REDIS_WRITE_TIMEOUT:1s}
+            dial_timeout: ${REDIS_DIAL_TIMEOUT:10s}
+            max_retries: ${REDIS_MAX_RETRIES:3}
+{{- end }}

@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+{{- include "dify.labels" . | nindent 4 }}
+    app: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy
+  name: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy
+spec:
+  replicas: {{ .Values.sandboxGateway.ssrfProxy.replicas | default 1 }}
+  selector:
+    matchLabels:
+{{- include "dify.selectorLabels" . | nindent 6 }}
+      app: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/infra/ssrf_proxy/agent-sandbox-ssrf-proxy-config.yaml") . | sha256sum }}
+        checksum/common-config: {{ include (print $.Template.BasePath "/infra/ssrf_proxy/squid-common-config.yaml") . | sha256sum }}
+      labels:
+{{- include "dify.selectorLabels" . | nindent 8 }}
+        app: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy
+{{- include "dify.podExtraLabels" . | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecrets }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      containers:
+      - image: "{{ .Values.sandboxGateway.ssrfProxy.image.repository }}:{{ .Values.sandboxGateway.ssrfProxy.image.tag }}"
+        imagePullPolicy: "IfNotPresent"
+        name: sandbox-ssrf-proxy
+        ports:
+          - name: proxy
+            containerPort: 3128
+            protocol: TCP
+        volumeMounts:
+          - mountPath: /etc/squid/squid.conf
+            name: squid-config
+            subPath: squid.conf
+          - mountPath: /etc/squid/common
+            name: squid-common-config
+        readinessProbe:
+          tcpSocket:
+            port: 3128
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 3128
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        resources:
+          {{- toYaml .Values.sandboxGateway.ssrfProxy.resources | nindent 12 }}
+      {{- if .Values.sandboxGateway.ssrfProxy.nodeSelector }}
+      nodeSelector:
+{{ toYaml .Values.sandboxGateway.ssrfProxy.nodeSelector | indent 8 }}
+      {{- end }}
+      {{- if .Values.sandboxGateway.ssrfProxy.tolerations }}
+      tolerations:
+{{ toYaml .Values.sandboxGateway.ssrfProxy.tolerations | indent 8 }}
+      {{- end }}
+      volumes:
+      - configMap:
+          defaultMode: 420
+          name: {{ template "dify.fullname" . }}-agent-sandbox-ssrf-proxy-config
+        name: squid-config
+      - configMap:
+          defaultMode: 420
+          name: {{ template "dify.fullname" . }}-squid-common-config
+        name: squid-common-config

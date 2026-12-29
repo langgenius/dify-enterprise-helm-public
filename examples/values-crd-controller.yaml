@@ -1,0 +1,60 @@
+# Run only the plugin CRD controller.
+#
+# Notes:
+# - Components without an `enabled` flag are scaled to `0` replicas instead.
+
+api:
+  enabled: false
+
+worker:
+  enabled: false
+
+additionalWorkers:
+  trigger-worker:
+    enabled: false
+
+workerBeat:
+  enabled: false
+
+web:
+  enabled: false
+
+sandbox:
+  enabled: false
+
+enterprise:
+  enabled: false
+
+enterpriseCollector:
+  enabled: false
+
+enterpriseAudit:
+  enabled: false
+
+enterpriseFrontend:
+  enabled: false
+
+enterpriseRbac:
+  enabled: false
+
+ssrfProxy:
+  enabled: false
+
+unstructured:
+  enabled: false
+
+plugin_manager:
+  enabled: false
+
+plugin_daemon:
+  enabled: false
+
+plugin_controller:
+  enabled: true
+  replicas: 1
+
+plugin_connector:
+  enabled: false
+
+gateway:
+  enabled: false

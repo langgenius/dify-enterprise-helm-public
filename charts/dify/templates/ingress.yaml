@@ -1,0 +1,45 @@
+{{- if and .Values.ingress.enabled .Values.gateway.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ template "dify.fullname" . }}-ingress
+  {{- if .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml .Values.ingress.annotations | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  {{- end }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  rules:
+    {{- $svcName := printf "%s-gateway-svc" (include "dify.fullname" .) }}
+    {{- $domains := list
+          .Values.global.consoleApiDomain
+          .Values.global.consoleWebDomain
+          .Values.global.serviceApiDomain
+          .Values.global.appApiDomain
+          .Values.global.appWebDomain
+          .Values.global.filesDomain
+          .Values.global.enterpriseDomain
+          .Values.global.triggerDomain
+          .Values.global.pluginDaemonDomain
+    }}
+    {{- $seen := dict }}
+    {{- range $host := $domains }}
+      {{- if and $host (not (hasKey $seen $host)) }}
+        {{- $_ := set $seen $host true }}
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $svcName }}
+                port:
+                  number: 80
+      {{- end }}
+    {{- end }}
+{{- end }}

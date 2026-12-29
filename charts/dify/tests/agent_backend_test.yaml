@@ -1,0 +1,176 @@
+suite: Agent Backend Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - agent-backend/agent-backend-config.yaml
+  - agent-backend/agent-backend-secret.yaml
+  - agent-runtime/agent-runtime-secret.yaml
+
+tests:
+  - it: should configure the enterprise runtime backend when sandbox gateway is enabled
+    templates:
+      - agent-backend/agent-backend-config.yaml
+    set:
+      agentBackend.enabled: true
+      sandboxGateway.enabled: true
+    asserts:
+      - equal:
+          path: data.DIFY_AGENT_RUNTIME_BACKEND
+          value: enterprise
+      - equal:
+          path: data.DIFY_AGENT_ENTERPRISE_SANDBOX_GATEWAY_ENDPOINT
+          value: "http://my-release-dify-sandbox-gateway-svc:8090"
+      - equal:
+          path: data.DIFY_AGENT_SANDBOX_FILES_BASE_URL
+          value: "http://my-release-dify-api-svc:5001"
+      - isNull:
+          path: data.DIFY_AGENT_SHELL_PROVIDER
+
+  - it: should configure the local runtime backend when sandbox gateway is disabled
+    templates:
+      - agent-backend/agent-backend-config.yaml
+    set:
+      agentBackend.enabled: true
+      sandboxGateway.enabled: false
+    asserts:
+      - equal:
+          path: data.DIFY_AGENT_RUNTIME_BACKEND
+          value: local
+      - equal:
+          path: data.DIFY_AGENT_LOCAL_SANDBOX_ENDPOINT
+          value: "http://my-release-dify-agent-runtime-svc:5004"
+      - equal:
+          path: data.DIFY_AGENT_SANDBOX_FILES_BASE_URL
+          value: "http://my-release-dify-api-svc:5001"
+      - isNull:
+          path: data.DIFY_AGENT_SHELL_PROVIDER
+
+  - it: should use Dify 1.20.0 runtime defaults
+    templates:
+      - agent-backend/agent-backend-config.yaml
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            DIFY_AGENT_RUN_RETENTION_SECONDS: "7200"
+            DIFY_AGENT_RUN_TIMEOUT_SECONDS: "3600"
+            DIFY_AGENT_RUN_EVENT_STREAM_MAX_LENGTH: "5000"
+            DIFY_AGENT_STREAM_TEXT_DELTA_COALESCING_ENABLED: "true"
+            DIFY_AGENT_STREAM_TEXT_DELTA_FLUSH_INTERVAL_MS: "100"
+            DIFY_AGENT_STREAM_TEXT_DELTA_MAX_CHARS: "4096"
+            DIFY_AGENT_STUB_UPLOAD_FILE_SIZE_LIMIT: "50"
+            DIFY_AGENT_BINDING_FILE_DOWNLOAD_COMMAND_TIMEOUT_SECONDS: "210"
+            DIFY_AGENT_OUTBOUND_HTTP_CONNECT_TIMEOUT: "10"
+            DIFY_AGENT_OUTBOUND_HTTP_READ_TIMEOUT: "600"
+            DIFY_AGENT_OUTBOUND_HTTP_WRITE_TIMEOUT: "30"
+            DIFY_AGENT_OUTBOUND_HTTP_POOL_TIMEOUT: "10"
+            DIFY_AGENT_OUTBOUND_HTTP_MAX_CONNECTIONS: "100"
+            DIFY_AGENT_OUTBOUND_HTTP_MAX_KEEPALIVE_CONNECTIONS: "20"
+            DIFY_AGENT_OUTBOUND_HTTP_KEEPALIVE_EXPIRY: "30"
+      - notExists:
+          path: data.DIFY_AGENT_SHELLCTL_ENTRYPOINT
+      - notExists:
+          path: data.DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN
+
+  - it: should honor runtime tuning including false and zero values
+    templates:
+      - agent-backend/agent-backend-config.yaml
+    set:
+      agentBackend.runRetentionSeconds: 14400
+      agentBackend.runTimeoutSeconds: 1800
+      agentBackend.runEventStreamMaxLength: 10000
+      agentBackend.streamTextDelta.coalescingEnabled: false
+      agentBackend.streamTextDelta.flushIntervalMs: 50
+      agentBackend.streamTextDelta.maxChars: 2048
+      agentBackend.stubUploadFileSizeLimit: 0
+      agentBackend.bindingFileDownloadCommandTimeoutSeconds: 211
+      agentBackend.outboundHttp.connectTimeoutSeconds: 0
+      agentBackend.outboundHttp.readTimeoutSeconds: 120
+      agentBackend.outboundHttp.writeTimeoutSeconds: 15
+      agentBackend.outboundHttp.poolTimeoutSeconds: 0
+      agentBackend.outboundHttp.maxConnections: 10
+      agentBackend.outboundHttp.maxKeepaliveConnections: 0
+      agentBackend.outboundHttp.keepaliveExpirySeconds: 0
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            DIFY_AGENT_RUN_RETENTION_SECONDS: "14400"
+            DIFY_AGENT_RUN_TIMEOUT_SECONDS: "1800"
+            DIFY_AGENT_RUN_EVENT_STREAM_MAX_LENGTH: "10000"
+            DIFY_AGENT_STREAM_TEXT_DELTA_COALESCING_ENABLED: "false"
+            DIFY_AGENT_STREAM_TEXT_DELTA_FLUSH_INTERVAL_MS: "50"
+            DIFY_AGENT_STREAM_TEXT_DELTA_MAX_CHARS: "2048"
+            DIFY_AGENT_STUB_UPLOAD_FILE_SIZE_LIMIT: "0"
+            DIFY_AGENT_BINDING_FILE_DOWNLOAD_COMMAND_TIMEOUT_SECONDS: "211"
+            DIFY_AGENT_OUTBOUND_HTTP_CONNECT_TIMEOUT: "0"
+            DIFY_AGENT_OUTBOUND_HTTP_READ_TIMEOUT: "120"
+            DIFY_AGENT_OUTBOUND_HTTP_WRITE_TIMEOUT: "15"
+            DIFY_AGENT_OUTBOUND_HTTP_POOL_TIMEOUT: "0"
+            DIFY_AGENT_OUTBOUND_HTTP_MAX_CONNECTIONS: "10"
+            DIFY_AGENT_OUTBOUND_HTTP_MAX_KEEPALIVE_CONNECTIONS: "0"
+            DIFY_AGENT_OUTBOUND_HTTP_KEEPALIVE_EXPIRY: "0"
+
+  - it: should share the configured local token without renaming shellctl server credentials
+    templates:
+      - agent-backend/agent-backend-secret.yaml
+      - agent-runtime/agent-runtime-secret.yaml
+    set:
+      global.innerApiKey: inner-token
+      agentRuntime.authToken: runtime-token
+      sandboxGateway.enabled: false
+    asserts:
+      - template: agent-backend/agent-backend-secret.yaml
+        equal:
+          path: data.DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN
+          value: cnVudGltZS10b2tlbg==
+      - template: agent-backend/agent-backend-secret.yaml
+        notExists:
+          path: data.DIFY_AGENT_SHELLCTL_AUTH_TOKEN
+      - template: agent-backend/agent-backend-secret.yaml
+        notExists:
+          path: data.DIFY_AGENT_ENTERPRISE_SANDBOX_GATEWAY_AUTH_TOKEN
+      - template: agent-runtime/agent-runtime-secret.yaml
+        equal:
+          path: data.SHELLCTL_AUTH_TOKEN
+          value: cnVudGltZS10b2tlbg==
+
+  - it: should keep the shared inner token when no dedicated local token is configured
+    templates:
+      - agent-backend/agent-backend-secret.yaml
+      - agent-runtime/agent-runtime-secret.yaml
+    set:
+      global.innerApiKey: inner-token
+      sandboxGateway.enabled: false
+    asserts:
+      - template: agent-backend/agent-backend-secret.yaml
+        equal:
+          path: data.DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN
+          value: aW5uZXItdG9rZW4=
+      - template: agent-runtime/agent-runtime-secret.yaml
+        equal:
+          path: data.SHELLCTL_AUTH_TOKEN
+          value: aW5uZXItdG9rZW4=
+
+  - it: should only configure enterprise credentials when sandbox gateway is enabled
+    templates:
+      - agent-backend/agent-backend-secret.yaml
+    set:
+      global.innerApiKey: inner-token
+      sandboxGateway.enabled: true
+    asserts:
+      - equal:
+          path: data.DIFY_AGENT_ENTERPRISE_SANDBOX_GATEWAY_AUTH_TOKEN
+          value: aW5uZXItdG9rZW4=
+      - notExists:
+          path: data.DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN
+      - notExists:
+          path: data.DIFY_AGENT_SHELLCTL_AUTH_TOKEN
+
+  - it: should not render agent configuration when disabled
+    set:
+      agentBackend.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

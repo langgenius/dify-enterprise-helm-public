@@ -1,0 +1,186 @@
+###################################
+# Please replace "dify123456" with your own value
+###################################
+global:
+  edition: "SELF_HOSTED"
+  appSecretKey: 'dify123456'
+  useTLS: true
+  consoleApiDomain: "console.xxx.dify.ai"
+  consoleWebDomain: "console.xxx.dify.ai"
+  serviceApiDomain: "api.xxx.dify.ai"
+  appApiDomain: "app.xxx.dify.ai"
+  appWebDomain: "app.xxx.dify.ai"
+  filesDomain: "upload.xxx.dify.ai"
+  dbMigrationEnabled: true
+  rag:
+    etlType: "Unstructured"
+    keywordDataSourceType: "object_storage"
+  integrations:
+    notion:
+      # Notion import configuration, support public and internal
+      integrationType: "public"
+      clientId: "dify123456"
+      clientSecret: "dify123456"
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations: { }
+  # kubernetes.io/tls-acme: "true"
+  tls:
+    - hosts:
+      - console.xxx.dify.ai
+      secretName: console-tls-secret
+    - hosts:
+      - app.xxx.dify.ai
+      secretName: app-tls-secret
+    - hosts:
+      - api.xxx.dify.ai
+      secretName: api-tls-secret
+    - hosts:
+      - upload.xxx.dify.ai
+      secretName: upload-tls-secret
+
+api:
+  enabled: true
+  replicas: 1
+  innerApi:
+    enabled: true
+    apiKey: "dify123456"
+worker:
+  enabled: true
+  replicas: 1
+web:
+  enabled: true
+  replicas: 1
+sandbox:
+  enabled: true
+  replicas: 1
+  apiKey: "dify123456"
+ssrfProxy:
+  enabled: true
+  replicas: 1
+unstructured:
+  enabled: true
+  replicas: 1
+plugin_daemon:
+  enabled: true
+  apiKey: "dify123456"
+plugin_connector:
+  apiKey: "dify123456"
+  imageRepoPrefix: "docker.io/your-image-repo-prefix"
+  imageRepoType: docker
+enterprise:
+  enabled: true
+  replicas: 1
+  appSecretKey: "dify123456"
+  adminAPIsSecretKeySalt: "dify123456"
+  innerApi:
+    enabled: true
+    apiKey: "dify123456"
+enterpriseFrontend:
+  enabled: true
+  replicas: 1
+
+###################################
+# Persistence Configration
+###################################
+persistence:
+  type: "aliyun-oss"
+  aliyunOss:
+    endpoint: "oss-cn-shanghai-internal.aliyuncs.com"
+    bucketName: "dify-files"
+    accessKey: "dify123456"
+    secretKey: "dify123456"
+
+###################################
+# Mail Configuration
+###################################
+mail:
+  # Mail configuration, support: resend, smtp
+  type: 'resend'
+  # default email sender from email address, if not not given specific address
+  defaultSender: 'no-reply <no-reply@dify.ai>'
+  # the api-key for resend (https://resend.com)
+  resend:
+    apiKey: 'dify123456'
+    apiUrl: https://api.resend.com
+
+###################################
+# External database (Postgres/MySQL/TiDB)
+# Supports all components: api, worker, plugin-daemon, enterprise, etc.
+###################################
+externalDatabase:
+  enabled: true
+  engine: "postgres"
+  host: "xxxxxx.pg.rds.aliyuncs.com"
+  port: 5432
+  user: "dify"
+  password: "dify123456"
+  timezone: "UTC"
+  databases:
+    dify: "dify"
+    plugin_daemon: "dify_plugin_daemon"
+    enterprise: "enterprise"
+    audit: "audit"
+  # Per-database credentials (optional, override global user/password)
+  databaseCredentials:
+    dify:
+      user: ""
+      password: ""
+    enterprise:
+      user: ""
+      password: ""
+    audit:
+      user: ""
+      password: ""
+    plugin_daemon:
+      user: ""
+      password: ""
+  dialectOptions:
+    postgres:
+      sslMode: "require"
+      uriScheme: "postgresql"
+      extras: ""
+
+###################################
+# Redis
+###################################
+redis:
+  enabled: true
+  architecture: "standalone"
+  global:
+    storageClass: "alicloud-disk-essd"
+    redis:
+      password: "dify123456"
+  master:
+    persistence:
+      storageClass: "alicloud-disk-essd"
+      size: 20Gi
+externalRedis:
+  enabled: false
+
+###################################
+# vectorDB
+###################################
+qdrant:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: langgenius/qdrant
+    pullPolicy: IfNotPresent
+    tag: "v1.7.3"
+  apiKey: "dify123456"
+  persistence:
+    accessModes: [ "ReadWriteOnce" ]
+    storageClassName: "alicloud-disk-essd"
+    size: 250Gi
+  resources: { }
+    # limits:
+    #   cpu: 100m
+    #   memory: 128Mi
+    # requests:
+    #   cpu: 100m
+    #   memory: 128Mi
+vectorDB:
+  useExternal: false

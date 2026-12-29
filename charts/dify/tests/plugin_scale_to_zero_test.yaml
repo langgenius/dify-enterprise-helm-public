@@ -1,0 +1,51 @@
+suite: Plugin Scale-to-Zero Configuration Tests
+release:
+  name: my-release
+  namespace: dify-system
+templates:
+  - plugin/plugin-daemon-config.yaml
+  - plugin/plugin-connector-config.yaml
+
+tests:
+  - it: should disable daemon activation and connector default when not enabled
+    asserts:
+      - template: plugin/plugin-daemon-config.yaml
+        equal:
+          path: data.DIFY_PLUGIN_SERVERLESS_CONNECTOR_ACTIVATION_ENABLED
+          value: "false"
+      - template: plugin/plugin-daemon-config.yaml
+        notExists:
+          path: data.DIFY_PLUGIN_SERVERLESS_CONNECTOR_ACTIVATION_KEEPALIVE_INTERVAL
+      - template: plugin/plugin-connector-config.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: "scaleToZero:\\n  enabled: false\\n  idleSeconds: 300\\n"
+
+  - it: should enable daemon activation and stamp connector default when enabled
+    set:
+      global.pluginScaleToZero.enabled: true
+      global.pluginScaleToZero.idleSeconds: 600
+      global.pluginScaleToZero.keepaliveIntervalSeconds: 30
+    asserts:
+      - template: plugin/plugin-daemon-config.yaml
+        equal:
+          path: data.DIFY_PLUGIN_SERVERLESS_CONNECTOR_ACTIVATION_ENABLED
+          value: "true"
+      - template: plugin/plugin-daemon-config.yaml
+        equal:
+          path: data.DIFY_PLUGIN_SERVERLESS_CONNECTOR_ACTIVATION_KEEPALIVE_INTERVAL
+          value: "30"
+      - template: plugin/plugin-connector-config.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: "scaleToZero:\\n  enabled: true\\n  idleSeconds: 600\\n"
+
+  - it: should reject an idle window shorter than two keepalive intervals
+    set:
+      global.pluginScaleToZero.enabled: true
+      global.pluginScaleToZero.idleSeconds: 100
+      global.pluginScaleToZero.keepaliveIntervalSeconds: 60
+    asserts:
+      - template: plugin/plugin-daemon-config.yaml
+        failedTemplate:
+          errorPattern: "idleSeconds \\(100\\) must be at least 2x keepaliveIntervalSeconds \\(60\\)"

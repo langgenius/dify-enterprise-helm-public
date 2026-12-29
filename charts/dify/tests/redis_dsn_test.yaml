@@ -1,0 +1,82 @@
+suite: Redis DSN is a credential, not config
+release:
+  name: my-release
+  namespace: default
+templates:
+  - gateway/gateway-secret.yaml
+  - gateway/caddy-config.yaml
+  - gateway/caddy-deploy.yaml
+  - enterprise/enterprise-collector-config.yaml
+  - enterprise/enterprise-collector-secret.yaml
+  - enterprise/enterprise-collector-deployment.yaml
+  # checksummed by the deployments above, so they must be loaded too
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+
+tests:
+  - it: keeps the DSN out of the gateway ConfigMap
+    set:
+      gateway.enabled: true
+      global.consoleApiDomain: &domain "dify.example.com"
+      global.consoleWebDomain: *domain
+      externalRedis.enabled: true
+      externalRedis.host: redis.example
+      externalRedis.password: s3cr3t
+    asserts:
+      - template: gateway/caddy-config.yaml
+        notMatchRegex:
+          path: data.Caddyfile
+          pattern: "s3cr3t"
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'dify_audit "\{\$REDIS_DSN\}" 7'
+      - template: gateway/caddy-config.yaml
+        matchRegex:
+          path: data.Caddyfile
+          pattern: 'dify_credential_patcher "\{\$REDIS_DSN\}"'
+      - template: gateway/gateway-secret.yaml
+        equal:
+          path: data.REDIS_DSN
+          # redis://:s3cr3t@redis.example:6379/0
+          value: cmVkaXM6Ly86czNjcjN0QHJlZGlzLmV4YW1wbGU6NjM3OS8w
+      # Caddy's adapter reads {$REDIS_DSN} from the process env, so envFrom
+      # is enough -- no per-variable secretKeyRef needed.
+      - template: gateway/caddy-deploy.yaml
+        documentIndex: 0
+        contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: my-release-dify-gateway-secret
+
+  - it: does not render the gateway Secret when the gateway is disabled
+    set:
+      gateway.enabled: false
+    asserts:
+      - template: gateway/gateway-secret.yaml
+        hasDocuments:
+          count: 0
+
+  - it: keeps the DSN out of the collector ConfigMap
+    set:
+      enterpriseCollector.enabled: true
+      externalRedis.enabled: true
+      externalRedis.host: redis.example
+      externalRedis.password: s3cr3t
+    asserts:
+      - template: enterprise/enterprise-collector-config.yaml
+        isNull:
+          path: data.REDIS_DSN
+      - template: enterprise/enterprise-collector-secret.yaml
+        equal:
+          path: data.REDIS_DSN
+          value: cmVkaXM6Ly86czNjcjN0QHJlZGlzLmV4YW1wbGU6NjM3OS8w
+      # The collector already pulls its own Secret via envFrom, so the
+      # deployment needs no change to receive the moved value.
+      - template: enterprise/enterprise-collector-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].envFrom
+          content:
+            secretRef:
+              name: my-release-dify-enterprise-collector-secret

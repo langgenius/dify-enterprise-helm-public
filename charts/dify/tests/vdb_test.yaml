@@ -1,0 +1,518 @@
+suite: Vector Database Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - shared/vectordb/vectordb-config.yaml
+  - shared/vectordb/vectordb-secret.yaml
+
+tests:
+  # ── Internal Qdrant ─────────────────────────────────────────────
+  - it: should use internal Qdrant
+    set:
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "qdrant"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.QDRANT_URL
+          value: "http://my-release-qdrant:6333"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.QDRANT_CLIENT_TIMEOUT
+          value: "20"
+
+  - it: should use internal Qdrant Secret with API key
+    set:
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+      qdrant.apiKey: my-qdrant-key
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.QDRANT_API_KEY
+          value: "bXktcWRyYW50LWtleQ=="
+
+  # ── Internal Weaviate ───────────────────────────────────────────
+  - it: should use internal Weaviate
+    set:
+      vectorDB.useExternal: false
+      qdrant.enabled: false
+      weaviate.enabled: true
+      weaviate.service.type: ClusterIP
+      weaviate.service.name: my-release-weaviate
+      weaviate.authentication.apikey.enabled: false
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "weaviate"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.WEAVIATE_ENDPOINT
+          value: "http://my-release-weaviate:80"
+
+  - it: should use internal Weaviate Secret with API key
+    set:
+      vectorDB.useExternal: false
+      qdrant.enabled: false
+      weaviate.enabled: true
+      weaviate.authentication.apikey.enabled: true
+      weaviate.authentication.apikey.allowed_keys:
+        - my-weaviate-key
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        isKind:
+          of: Secret
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.WEAVIATE_API_KEY
+          value: "bXktd2VhdmlhdGUta2V5"
+
+  # ── External Weaviate ───────────────────────────────────────────
+  - it: should use external Weaviate
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: weaviate
+      vectorDB.externalWeaviate.endpoint: "https://weaviate.example.com"
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "weaviate"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.WEAVIATE_ENDPOINT
+          value: "https://weaviate.example.com"
+
+  - it: should use external Weaviate Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: weaviate
+      vectorDB.externalWeaviate.endpoint: "https://weaviate.example.com"
+      vectorDB.externalWeaviate.apiKey: weaviate-api-key-123
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.WEAVIATE_API_KEY
+          value: "d2VhdmlhdGUtYXBpLWtleS0xMjM="
+
+  # ── External Qdrant ─────────────────────────────────────────────
+  - it: should use external Qdrant
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: qdrant
+      vectorDB.externalQdrant.endpoint: "https://qdrant.example.com"
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "qdrant"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.QDRANT_URL
+          value: "https://qdrant.example.com"
+
+  - it: should use external Qdrant Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: qdrant
+      vectorDB.externalQdrant.endpoint: "https://qdrant.example.com"
+      vectorDB.externalQdrant.apiKey: qdrant-key-456
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.QDRANT_API_KEY
+          value: "cWRyYW50LWtleS00NTY="
+
+  # ── External Milvus ─────────────────────────────────────────────
+  - it: should use external Milvus
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: milvus
+      vectorDB.externalMilvus.uri: "https://milvus.example.com:19530"
+      vectorDB.externalMilvus.user: milvus_user
+      vectorDB.externalMilvus.database: milvus_db
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "milvus"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.MILVUS_URI
+          value: "https://milvus.example.com:19530"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.MILVUS_USER
+          value: "milvus_user"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.MILVUS_DATABASE
+          value: "milvus_db"
+
+  - it: should use external Milvus Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: milvus
+      vectorDB.externalMilvus.uri: "https://milvus.example.com"
+      vectorDB.externalMilvus.token: milvus-token
+      vectorDB.externalMilvus.password: milvus-pass
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.MILVUS_TOKEN
+          value: "bWlsdnVzLXRva2Vu"
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.MILVUS_PASSWORD
+          value: "bWlsdnVzLXBhc3M="
+
+  # ── External PGVector ───────────────────────────────────────────
+  - it: should use external PGVector
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: pgvector
+      vectorDB.externalPgvector.host: pgvector.example.com
+      vectorDB.externalPgvector.port: 5432
+      vectorDB.externalPgvector.user: pgvector_user
+      vectorDB.externalPgvector.database: pgvector_db
+      vectorDB.externalPgvector.minConnection: 5
+      vectorDB.externalPgvector.maxConnection: 20
+      vectorDB.externalPgvector.pgBigm: false
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "pgvector"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTOR_HOST
+          value: "pgvector.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTOR_PORT
+          value: "5432"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTOR_DATABASE
+          value: "pgvector_db"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTOR_MIN_CONNECTION
+          value: "5"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTOR_MAX_CONNECTION
+          value: "20"
+
+  - it: should use external PGVector Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: pgvector
+      vectorDB.externalPgvector.host: pgvector.example.com
+      vectorDB.externalPgvector.password: pgvector-pass
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.PGVECTOR_PASSWORD
+          value: "cGd2ZWN0b3ItcGFzcw=="
+
+  # ── External OpenSearch ─────────────────────────────────────────
+  - it: should use external OpenSearch
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: opensearch
+      vectorDB.externalOpenSearch.host: opensearch.example.com
+      vectorDB.externalOpenSearch.port: 9200
+      vectorDB.externalOpenSearch.user: admin
+      vectorDB.externalOpenSearch.useTLS: true
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "opensearch"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.OPENSEARCH_HOST
+          value: "opensearch.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.OPENSEARCH_PORT
+          value: "9200"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.OPENSEARCH_USER
+          value: "admin"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.OPENSEARCH_SECURE
+          value: "true"
+
+  - it: should use external OpenSearch Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: opensearch
+      vectorDB.externalOpenSearch.host: opensearch.example.com
+      vectorDB.externalOpenSearch.password: os-pass
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.OPENSEARCH_PASSWORD
+          value: "b3MtcGFzcw=="
+
+  # ── External Elasticsearch ──────────────────────────────────────
+  - it: should use external Elasticsearch
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.host: es.example.com
+      vectorDB.externalElasticsearch.port: 9200
+      vectorDB.externalElasticsearch.username: elastic
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "elasticsearch"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ELASTICSEARCH_HOST
+          value: "es.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ELASTICSEARCH_PORT
+          value: "9200"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ELASTICSEARCH_USERNAME
+          value: "elastic"
+
+  - it: should use external Elasticsearch Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.host: es.example.com
+      vectorDB.externalElasticsearch.password: es-pass
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.ELASTICSEARCH_PASSWORD
+          value: "ZXMtcGFzcw=="
+
+  # ── External Tencent Vector DB ──────────────────────────────────
+  - it: should use external Tencent Vector DB
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: tencent
+      vectorDB.externalTencentVectorDB.host: "https://tencent-vdb.example.com"
+      vectorDB.externalTencentVectorDB.timeout: 30
+      vectorDB.externalTencentVectorDB.username: tencent_user
+      vectorDB.externalTencentVectorDB.shard: 1
+      vectorDB.externalTencentVectorDB.replicas: 2
+      vectorDB.externalTencentVectorDB.database: tencent_db
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "tencent"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_URL
+          value: "https://tencent-vdb.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_TIMEOUT
+          value: "30"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_USERNAME
+          value: "tencent_user"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_SHARD
+          value: "1"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_REPLICAS
+          value: "2"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.TENCENT_VECTOR_DB_DATABASE
+          value: "tencent_db"
+
+  # ── External Relyt ──────────────────────────────────────────────
+  - it: should use external Relyt
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: relyt
+      vectorDB.externalRelyt.host: relyt.example.com
+      vectorDB.externalRelyt.port: 5432
+      vectorDB.externalRelyt.user: relyt_user
+      vectorDB.externalRelyt.database: relyt_db
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "relyt"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.RELYT_HOST
+          value: "relyt.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.RELYT_PORT
+          value: "5432"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.RELYT_USER
+          value: "relyt_user"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.RELYT_DATABASE
+          value: "relyt_db"
+
+  # ── External PGVecto-RS ─────────────────────────────────────────
+  - it: should use external PGVectoRS
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: pgvecto-rs
+      vectorDB.externalPgVectoRS.host: pgvecto.example.com
+      vectorDB.externalPgVectoRS.port: 5432
+      vectorDB.externalPgVectoRS.user: pgvecto_user
+      vectorDB.externalPgVectoRS.database: pgvecto_db
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "pgvecto-rs"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTO_RS_HOST
+          value: "pgvecto.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.PGVECTO_RS_PORT
+          value: "5432"
+
+  # ── External AnalyticDB ─────────────────────────────────────────
+  - it: should use external AnalyticDB
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: analyticdb
+      vectorDB.externalAnalyticDB.keyID: key-id-123
+      vectorDB.externalAnalyticDB.keySecret: key-secret-456
+      vectorDB.externalAnalyticDB.regionID: cn-hangzhou
+      vectorDB.externalAnalyticDB.instanceID: gp-instance
+      vectorDB.externalAnalyticDB.account: analytic_user
+      vectorDB.externalAnalyticDB.host: analyticdb.example.com
+      vectorDB.externalAnalyticDB.port: 5432
+      vectorDB.externalAnalyticDB.namespace: default_ns
+      vectorDB.externalAnalyticDB.minConnection: 5
+      vectorDB.externalAnalyticDB.maxConnection: 20
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "analyticdb"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_KEY_ID
+          value: "key-id-123"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_REGION_ID
+          value: "cn-hangzhou"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_INSTANCE_ID
+          value: "gp-instance"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_HOST
+          value: "analyticdb.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_PORT
+          value: "5432"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.ANALYTICDB_NAMESPACE
+          value: "default_ns"
+
+  # ── External Lindorm ────────────────────────────────────────────
+  - it: should use external Lindorm
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: lindorm
+      vectorDB.externalLindorm.url: "https://lindorm.example.com"
+      vectorDB.externalLindorm.username: lindorm_user
+      vectorDB.externalLindorm.indexType: HNSW
+      vectorDB.externalLindorm.distanceType: COSINE
+      vectorDB.externalLindorm.usingUgc: true
+      vectorDB.externalLindorm.queryTimeout: 10
+    asserts:
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.VECTOR_STORE
+          value: "lindorm"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_URL
+          value: "https://lindorm.example.com"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_USERNAME
+          value: "lindorm_user"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_INDEX_TYPE
+          value: "HNSW"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_DISTANCE_TYPE
+          value: "COSINE"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_USING_UGC
+          value: "true"
+      - template: shared/vectordb/vectordb-config.yaml
+        equal:
+          path: data.LINDORM_QUERY_TIMEOUT
+          value: "10"
+
+  - it: should use external Lindorm Secret
+    set:
+      vectorDB.useExternal: true
+      vectorDB.externalType: lindorm
+      vectorDB.externalLindorm.url: "https://lindorm.example.com"
+      vectorDB.externalLindorm.password: lindorm-pass
+    asserts:
+      - template: shared/vectordb/vectordb-secret.yaml
+        equal:
+          path: data.LINDORM_PASSWORD
+          value: "bGluZG9ybS1wYXNz"

@@ -1,0 +1,73 @@
+plugin_controller:
+  kube:
+    config:
+      secret:
+        name: "your-kubeconfig-secret"
+        key: "plugin-controller"
+
+plugin_connector:
+  kube:
+    config:
+      secret:
+        name: "your-kubeconfig-secret"
+        key: "plugin-connector"
+
+plugin_manager:
+  kube:
+    config:
+      secret:
+        name: "your-kubeconfig-secret"
+        key: "plugin-manager"
+
+externalKubernetes:
+  enabled: true
+
+externalDatabase:
+  enabled: true
+  # engine: postgres | mysql | tidb
+  engine: "mysql"
+  host: "your-mysql-url.example"
+  # Default ports: postgres=5432, mysql=3306, tidb=4000
+  port: 3306
+  user: "dify"
+  password: "dify123456"
+  timezone: "UTC"
+  # Database names for each component
+  databases:
+    dify: "dify"                       # for api/worker
+    plugin_daemon: "dify_plugin_daemon" # for plugin-daemon
+    enterprise: "enterprise"
+    audit: "audit"
+  # Per-database credentials (optional, override global user/password)
+  databaseCredentials:
+    dify:
+      user: ""
+      password: ""
+    enterprise:
+      user: ""
+      password: ""
+    audit:
+      user: ""
+      password: ""
+    plugin_daemon:
+      user: ""
+      password: ""
+  dialectOptions:
+    mysql:
+      params: "charset=utf8mb4&parseTime=true&loc=UTC"
+      tls: false
+
+externalRedis:
+  enabled: true
+  host: "redis.example"
+  port: 6379
+  username: ""
+  password: "dify123456"
+  useSSL: false
+
+vectorDB:
+  useExternal: true
+  externalType: "qdrant"
+  externalQdrant:
+    endpoint: "http://your-qdrant-cluster-url.qdrant.tech/"
+    apiKey: "#REPLACE_ME#"

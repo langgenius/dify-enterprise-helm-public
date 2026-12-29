@@ -1,0 +1,208 @@
+suite: Redis Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+
+tests:
+  # ── Internal Redis ──────────────────────────────────────────────
+  - it: should use internal Redis
+    set:
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_MODE
+          value: "standalone"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_HOST
+          value: "my-release-redis-master"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_PORT
+          value: "6379"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_DB
+          value: "0"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_USE_SSL
+          value: "false"
+      - template: shared/redis/redis-secret.yaml
+        isKind:
+          of: Secret
+
+  # ── External Redis Standalone ───────────────────────────────────
+  - it: should use external Redis standalone
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6379
+      externalRedis.password: dify123456
+      externalRedis.db: 0
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_MODE
+          value: "standalone"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_HOST
+          value: "redis.example.com"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_PORT
+          value: "6379"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_DB
+          value: "0"
+      - template: shared/redis/redis-secret.yaml
+        equal:
+          path: data.REDIS_PASSWORD
+          value: "ZGlmeTEyMzQ1Ng=="
+
+  # ── External Redis with custom DB ───────────────────────────────
+  - it: should use custom Redis DB number
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.password: dify123456
+      externalRedis.db: 5
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_DB
+          value: "5"
+
+  # ── External Redis with SSL ─────────────────────────────────────
+  - it: should use external Redis with SSL
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.port: 6380
+      externalRedis.password: dify123456
+      externalRedis.useSSL: true
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_USE_SSL
+          value: "true"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_PORT
+          value: "6380"
+
+  # ── External Redis with username ────────────────────────────────
+  - it: should set Redis username when provided
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.username: myuser
+      externalRedis.password: dify123456
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_USERNAME
+          value: "myuser"
+
+  # ── External Redis Sentinel ─────────────────────────────────────
+  - it: should use external Redis sentinel
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.sentinel.enabled: true
+      externalRedis.sentinel.nodes: "sentinel1:26379,sentinel2:26379,sentinel3:26379"
+      externalRedis.sentinel.serviceName: mymaster
+      externalRedis.sentinel.password: sentinelpass
+      externalRedis.password: dify123456
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_MODE
+          value: "sentinel"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_SENTINEL_ADDRS
+          value: "sentinel1:26379,sentinel2:26379,sentinel3:26379"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_SENTINEL_SERVICE_NAME
+          value: "mymaster"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_USE_SENTINEL
+          value: "true"
+      - template: shared/redis/redis-secret.yaml
+        equal:
+          path: data.REDIS_PASSWORD
+          value: "ZGlmeTEyMzQ1Ng=="
+      - template: shared/redis/redis-secret.yaml
+        equal:
+          path: data.REDIS_SENTINEL_PASSWORD
+          value: "c2VudGluZWxwYXNz"
+
+  # ── Event Bus Redis ─────────────────────────────────────────────
+  - it: should set Event Bus Redis URL when configured
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.password: dify123456
+      externalRedis.eventBus.url: "redis://eventbus.example.com:6379/1"
+      externalRedis.eventBus.useClusters: true
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.EVENT_BUS_REDIS_URL
+          value: "redis://eventbus.example.com:6379/1"
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.EVENT_BUS_REDIS_USE_CLUSTERS
+          value: "true"
+
+  # ── Event Bus Redis not set when url is empty ───────────────────
+  - it: should not set Event Bus keys when url is empty
+    set:
+      redis.enabled: false
+      externalRedis.enabled: true
+      externalRedis.host: redis.example.com
+      externalRedis.password: dify123456
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        notExists:
+          path: data.EVENT_BUS_REDIS_URL
+      - template: shared/redis/redis-config.yaml
+        notExists:
+          path: data.EVENT_BUS_REDIS_USE_CLUSTERS
+
+  # ── Internal Redis TLS ──────────────────────────────────────────
+  - it: should set USE_SSL when internal redis TLS is enabled
+    set:
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.tls.enabled: true
+    asserts:
+      - template: shared/redis/redis-config.yaml
+        equal:
+          path: data.REDIS_USE_SSL
+          value: "true"

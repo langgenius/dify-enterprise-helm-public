@@ -1,0 +1,188 @@
+{{ template "chart.header" . }}
+
+{{ template "chart.deprecationWarning" . }}
+
+{{ template "chart.description" . }}
+
+{{ template "chart.requirementsSection" . }}
+
+## KnowledgeFS
+
+Enable KnowledgeFS on an Enterprise release whose Dify API, Web, worker and Beat images support Capability v2, integrated provisioning and dataset upgrades. The Dify 1.17.1 components shipped with chart 3.13.0 use the earlier JWT protocol. Select compatible component images before enabling the service.
+
+When Enterprise RBAC is enabled, use an RBAC image that implements `POST /inner/api/rbac/knowledge-fs/permission-keys/batch` and supports initial space sharing by the Workspace Owner. Dify uses this lookup to filter the spaces visible to each member.
+
+KnowledgeFS keeps its metadata in PostgreSQL or MySQL, following `externalDatabase.engine` (`postgres` or `mysql`; `tidb` is not supported). Create the database named by `externalDatabase.databases.knowledge_fs` (default `knowledge_fs`) and give the role schema migration privileges. KnowledgeFS 1.1.3 and later support a standard PostgreSQL metadata database. Earlier builds require the `vector` extension there. For MySQL, use a new, empty database on MySQL 8.0.19 or later. Migrating an existing PostgreSQL metadata database to MySQL is unsupported. With `externalDatabase.dialectOptions.mysql.tls` the connection verifies the server certificate. The chart builds the connection string from `externalDatabase`; set `externalDatabase.databaseCredentials.knowledge_fs` to use a dedicated role.
+
+| Value | Contents |
+| --- | --- |
+| `knowledgeFs.capability.signingKid`, `knowledgeFs.capability.signingPrivateKey` | The key id and RSA private key (PEM, RS256) that Dify signs KnowledgeFS requests with. The chart adds them to the Dify API, worker and Beat Secrets only. |
+| `knowledgeFs.capability.publicJwks` | The public JWKS with the matching public key and the same `kid`. Only this half reaches KnowledgeFS. |
+| `knowledgeFs.durableDeletionHmacKey` | A stable key generated once with `openssl rand -base64 32`. |
+
+With `global.externalSecret.enabled`, store the same values in the external provider under their value paths (`knowledgeFs.capability.signingKid`, `knowledgeFs.capability.signingPrivateKey`, `knowledgeFs.capability.publicJwks`, `knowledgeFs.durableDeletionHmacKey`, and `externalDatabase.databaseCredentials.knowledge_fs.password` or `externalDatabase.password`).
+
+KnowledgeFS is a cluster-internal Service that serves plain HTTP on port 8787, like the chart's other internal services, and the chart sets `KNOWLEDGE_FS_ALLOW_INSECURE_HTTP` so that Dify accepts it. This requires a Dify image that supports that setting; an older image refuses to start with a non-HTTPS KnowledgeFS URL in production. Dify reaches the service through Squid, which resolves the full name only, so set `global.clusterDomain` when the cluster uses another DNS domain. The default Dify Squid configuration permits requests to this service on port 8787. Apply the same host and port rule before the private-address deny rule in any custom `ssrfProxy.squidConf`. A NetworkPolicy admits only the Dify API, workers, Agent backend and SSRF proxy to the service.
+
+```yaml
+knowledgeFs:
+  enabled: true
+  durableDeletionHmacKey: "<openssl rand -base64 32>"
+  capability:
+    signingKid: "kfs-2026"
+    signingPrivateKey: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
+    publicJwks: '{"keys":[{"kty":"RSA","kid":"kfs-2026","alg":"RS256","use":"sig","n":"...","e":"AQAB"}]}'
+```
+
+The KnowledgeFS image tag defaults to the EE chart version. Set `knowledgeFs.image.tag` to use another compatible build. The pre-install and pre-upgrade Job runs `node migrate.mjs` against the KnowledgeFS database using a dedicated hook-scoped Secret (`<chart fullname>-knowledge-fs-migrate-secret`) that is deleted automatically once the Job succeeds; the runtime Secret (`<chart fullname>-knowledge-fs-secret`) is managed as a normal Helm resource. KnowledgeFS uses Dify for storage, model and datasource access and parses documents with the chart's Unstructured service. Keep Unstructured enabled. Dify Beat and the dedicated `knowledgeFs.worker` (prefork, queues `knowledge_fs_lifecycle` and `knowledge_fs_upgrade`) deliver lifecycle operations and legacy dataset upgrades. After rotating a key, roll the affected workloads to reload it.
+
+### KnowledgeFS background jobs
+
+The API publishes asynchronous jobs to BullMQ. Five independent Deployments run `node worker.mjs` from the API image, one each for `document`, `source`, `research`, `maintenance` and `dispatch`. The image must also include `background-engine.mjs` and `worker-health.mjs`. Keep the source and document pools separate because an import can wait for a child document to finish. The Dify control worker under `knowledgeFs.worker` continues to handle lifecycle and upgrade requests.
+
+BullMQ reuses the main Redis endpoint, DB, TLS settings and credentials. With External Secrets, the password comes from `externalRedis.password` or `redis.global.redis.password`. Use persistent Redis with AOF enabled, `maxmemory-policy noeviction` and enough memory for Dify and pending jobs. When using Sentinel, client certificate authentication or a cache with eviction enabled, point `knowledgeFs.queue.existingSecret` at a Secret containing `KNOWLEDGE_QUEUE_REDIS_URL` for a compatible standalone endpoint. Use a `redis://` or `rediss://` URL with URL-encoded credentials and an optional numeric database path. The native client cannot discover a primary via Sentinel or Redis Cluster. The prefix defaults to a stable value per release and namespace. Specify a unique `knowledgeFs.queue.prefix` when different clusters share Redis and use the same release and namespace.
+
+Scale each role under `knowledgeFs.nativeWorkers.roles`. For example, `document: {replicas: 2, concurrency: 2}` runs two Pods with two engines each. Per-role `resources` replace `knowledgeFs.resources`. Set `priorityDocument.replicas` above zero to reserve high-priority capacity. Before changing priority routing or a queue prefix, pause submissions and let the old queues drain. Resume after all new consumers are ready.
+
+Each engine needs at least two metadata connections. The chart checks that `knowledgeFs.replicas × POSTGRES_POOL_MAX` (10 connections per API by default) plus the total native worker replicas times `nativeWorkers.connectionBudget` fits `knowledgeFs.databaseConnectionBudget`. Allow additional room for rolling updates, autoscaling and other database clients. Both metadata drivers use these pool settings.
+
+### Switching from embedded or Celery execution
+
+1. Back up the metadata database. Pause imports, scheduled sources and other submissions. Drain active work and any delayed deliveries. Preserve the deletion key, checkpoints and data stores.
+2. Stop the old KnowledgeFS API and any legacy KnowledgeFS execution consumers before upgrading. Leave the Dify lifecycle and upgrade queues in place. Running old executors alongside BullMQ can process work twice.
+3. Apply the chart with the updated values. Check the migration Job, API readiness and every native worker's readiness probe. Verify an import and retrieval before reopening submissions.
+4. For rollback, pause submissions, drain BullMQ and stop the native workers and API before restoring the previous compatible chart, image and execution mode. Retain Redis and the database until recovery is complete.
+
+### Upgrading the KnowledgeFS metadata database
+
+When upgrading to an EE build that includes KnowledgeFS 1.1.3 or later, check whether migration `0067` is pending. On PostgreSQL it removes two legacy HNSW indexes and converts old vector columns to text. A populated column can require a table rewrite under an exclusive lock. The migration leaves the extension installed. MySQL records the migration without changing its schema.
+
+1. Back up the metadata and vector stores. Pause writes and allow time for the migration before starting the new API and workers.
+2. If any vectors remain in the metadata database, move them to the configured vector store before resuming retrieval. In the new API runtime, set `VECTOR_MIGRATION_TENANT_ID` to the tenant UUID and run `node /workspace/migrate-vectors.mjs` to preview pending rows. After checking the tenant and destination, repeat with `--apply`. Repeat for each affected tenant.
+
+### Vector and full-text storage
+
+Use a compatible Dify API and KnowledgeFS image. The KnowledgeFS API and native workers connect directly to the selected vector store. They reuse the Dify vector ConfigMap and Secret. The migration Job only needs the metadata database. Keep the selected backend and endpoint stable during an upgrade. Changing these values does not migrate data.
+
+| Existing database selection | Settings shared with KnowledgeFS |
+| --- | --- |
+| Qdrant | `vectorDB.externalQdrant` or the bundled Qdrant HTTP Service and API key. Check native multilingual full-text matching on external servers. |
+| Weaviate | `vectorDB.externalWeaviate` or the bundled Weaviate HTTP Service and its first API key when authentication is enabled. Enable `gse_ch` and verify that the Chinese dictionary loads. |
+| Elasticsearch | `vectorDB.externalElasticsearch` supplies the host, port, username and password. For Elastic Cloud set `useCloud: true`, `cloudUrl` and `apiKey` in the same section. |
+| pgvector | Enable the `vector` extension in the vector database named by `vectorDB.externalPgvector.database`. `vectorDB.externalPgvector` supplies the connection settings, pool limit and `pgBigm`. Set `sslMode: verify-full` to verify the server certificate and hostname. Only enable `pgBigm` on a database with the extension installed. |
+
+For a new bundled Weaviate instance, merge `examples/values-knowledge-fs-weaviate.yaml` from the repository with your authentication and KnowledgeFS values. It pins an image with the Chinese tokenizer and sets its dictionary path. Review the Weaviate upgrade path before using this example with existing volumes. Allow network access from the KnowledgeFS Pods to the selected service.
+
+An entry in `knowledgeFs.extraEnv` overrides the corresponding setting. An explicit `VECTOR_STORE` there leaves all client configuration to the operator. Other providers keep the existing Dify proxy path. When using External Secrets, keep the bundled Qdrant server key in sync with `vectorDB.externalQdrant.apiKey` in the secret store. Restart the consumers after remote secret rotation.
+
+{{/*
+  The values table is rendered as raw HTML instead of a markdown pipe table so
+  that multi-line content can be displayed without breaking the table layout.
+
+  Special handling:
+    - Default column: <code style="white-space: pre-wrap;"> with newlines encoded
+      as &#10; and HTML-escaped. Wrapped in a fixed-size scrollable <div>.
+    - Description column: <td style="white-space: pre-wrap;"> so @raw multi-line
+      descriptions render with real line breaks.
+    - Objects/lists from helm-docs arrive as backtick-wrapped JSON; decoded and
+      re-rendered as YAML via toYaml.
+    - @notationType -- csv: comma-separated strings split one per line.
+*/}}
+{{ define "dify.valueDefaultColumnRenderInner" }}
+{{- $defaultValue := (default .Default .AutoDefault) -}}
+{{- $rendered := $defaultValue -}}
+{{- if (or (eq .NotationType "multiline") (eq .NotationType "yaml")) -}}
+  {{- $rendered = $defaultValue | trimSuffix "\n" -}}
+{{- else if (eq .NotationType "csv") -}}
+  {{- $rendered = $defaultValue | replace "," ",\n" -}}
+{{- else if (eq $defaultValue "`nil`") -}}
+  {{- $rendered = "null" -}}
+{{- else if (and (hasPrefix "`" $defaultValue) (hasSuffix "`" $defaultValue)) -}}
+  {{- $decoded := (fromJson (trimAll "`" $defaultValue)) -}}
+  {{- if (or (eq .Type "object") (eq .Type "list")) -}}
+    {{- $rendered = (toYaml $decoded) -}}
+  {{- else -}}
+    {{- $rendered = (print $decoded) -}}
+  {{- end -}}
+{{- end -}}
+<code style="white-space: pre-wrap;">{{ $rendered | replace "&" "&amp;" | replace "<" "&lt;" | replace ">" "&gt;" | replace "\n" "&#10;" }}</code>
+{{ end }}
+
+{{ define "chart.valueDefaultColumnRender" }}
+<div style="max-width: 420px; max-height: 260px; overflow: auto;">{{ template "dify.valueDefaultColumnRenderInner" . }}</div>
+{{ end }}
+
+{{ define "chart.valuesTableHtml" }}
+{{ if .Sections.Sections }}
+{{- range .Sections.Sections }}
+<h3>{{- .SectionName }}</h3>
+<table>
+	<thead>
+		<th>Key</th>
+		<th>Type</th>
+		<th>Default</th>
+		<th>Description</th>
+	</thead>
+	<tbody>
+	{{- range .SectionItems }}
+		<tr>
+			<td>{{ .Key }}</td>
+			<td>{{ .Type }}</td>
+			<td>{{ template "chart.valueDefaultColumnRender" . }}</td>
+			<td style="white-space: pre-wrap;">{{ if .Description }}{{ .Description }}{{ else }}{{ .AutoDescription }}{{ end }}</td>
+		</tr>
+	{{- end }}
+	</tbody>
+</table>
+{{- end }}
+{{ if .Sections.DefaultSection.SectionItems }}
+<h3>{{- .Sections.DefaultSection.SectionName }}</h3>
+<table>
+	<thead>
+		<th>Key</th>
+		<th>Type</th>
+		<th>Default</th>
+		<th>Description</th>
+	</thead>
+	<tbody>
+	{{- range .Sections.DefaultSection.SectionItems }}
+	<tr>
+		<td>{{ .Key }}</td>
+		<td>{{ .Type }}</td>
+		<td>{{ template "chart.valueDefaultColumnRender" . }}</td>
+		<td style="white-space: pre-wrap;">{{ if .Description }}{{ .Description }}{{ else }}{{ .AutoDescription }}{{ end }}</td>
+	</tr>
+	{{- end }}
+	</tbody>
+</table>
+{{ end }}
+{{ else }}
+<table>
+	<thead>
+		<th>Key</th>
+		<th>Type</th>
+		<th>Default</th>
+		<th>Description</th>
+	</thead>
+	<tbody>
+	{{- range .Values }}
+		<tr>
+			<td>{{ .Key }}</td>
+			<td>{{ .Type }}</td>
+			<td>{{ template "chart.valueDefaultColumnRender" . }}</td>
+			<td style="white-space: pre-wrap;">{{ if .Description }}{{ .Description }}{{ else }}{{ .AutoDescription }}{{ end }}</td>
+		</tr>
+	{{- end }}
+	</tbody>
+</table>
+{{ end }}
+{{ end }}
+
+{{ template "chart.valuesSectionHtml" . }}
+
+{{- if not .SkipVersionFooter }}
+{{ template "helm-docs.versionFooter" . }}
+{{- end }}

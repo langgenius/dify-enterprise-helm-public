@@ -1,0 +1,184 @@
+suite: Database Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - shared/db/db-config.yaml
+  - shared/db/db-secret.yaml
+
+tests:
+  # ── Internal PostgreSQL ──────────────────────────────────────────
+  - it: should use internal PostgreSQL
+    set:
+      externalDatabase.enabled: false
+      postgresql.enabled: true
+      postgresql.global.postgresql.auth.postgresPassword: dify123456
+    asserts:
+      - template: shared/db/db-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/db/db-config.yaml
+        matchRegex:
+          path: data.DB_TYPE
+          pattern: "^postgresql$"
+      - template: shared/db/db-config.yaml
+        matchRegex:
+          path: data.DB_HOST
+          pattern: "my-release-postgresql"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_PORT
+          value: "5432"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_DATABASE
+          value: "dify"
+      - template: shared/db/db-secret.yaml
+        isKind:
+          of: Secret
+
+  - it: should use custom postgres username
+    set:
+      externalDatabase.enabled: false
+      postgresql.enabled: true
+      postgresql.global.postgresql.auth.username: myuser
+      postgresql.global.postgresql.auth.password: mypass
+    asserts:
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_USERNAME
+          value: "myuser"
+
+  # ── External PostgreSQL ─────────────────────────────────────────
+  - it: should use external PostgreSQL
+    set:
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.port: 5432
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: shared/db/db-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_TYPE
+          value: "postgresql"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "pg.example.com"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_PORT
+          value: "5432"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_USERNAME
+          value: "dify"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_DATABASE
+          value: "dify"
+      - template: shared/db/db-secret.yaml
+        equal:
+          path: data.DB_PASSWORD
+          value: "ZGlmeTEyMzQ1Ng=="
+
+  # ── External MySQL ──────────────────────────────────────────────
+  - it: should use external MySQL
+    set:
+      externalDatabase.enabled: true
+      externalDatabase.engine: mysql
+      externalDatabase.host: mysql.example.com
+      externalDatabase.port: 3306
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: shared/db/db-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_TYPE
+          value: "mysql"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "mysql.example.com"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_PORT
+          value: "3306"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_DATABASE
+          value: "dify"
+
+  # ── External TiDB ───────────────────────────────────────────────
+  - it: should use external TiDB
+    set:
+      externalDatabase.enabled: true
+      externalDatabase.engine: tidb
+      externalDatabase.host: tidb.example.com
+      externalDatabase.port: 4000
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: shared/db/db-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_TYPE
+          value: "mysql"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "tidb.example.com"
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_PORT
+          value: "4000"
+
+  # ── Database name overrides ─────────────────────────────────────
+  - it: should override database name
+    set:
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+      externalDatabase.databases.dify: my_custom_db
+    asserts:
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_DATABASE
+          value: "my_custom_db"
+
+  # ── Per-database credentials ────────────────────────────────────
+  - it: should use per-database credential user and password
+    set:
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: global_user
+      externalDatabase.password: global_pass
+      externalDatabase.databaseCredentials.dify.user: dify_api
+      externalDatabase.databaseCredentials.dify.password: dify_api_pass
+    asserts:
+      - template: shared/db/db-config.yaml
+        equal:
+          path: data.DB_USERNAME
+          value: "dify_api"
+      - template: shared/db/db-secret.yaml
+        equal:
+          path: data.DB_PASSWORD
+          value: "ZGlmeV9hcGlfcGFzcw=="
+
+  # Note: DB templates always render with defaults because
+  # api.enabled/worker.enabled/workerBeat.enabled are true
+  # and additionalWorkers includes trigger-worker (enabled: true).
+  # The skip-when-disabled case is covered by api_test.yaml.

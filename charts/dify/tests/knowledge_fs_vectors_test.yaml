@@ -1,0 +1,378 @@
+suite: KnowledgeFS direct vector clients
+release:
+  name: dify
+  namespace: production
+templates:
+  - "**/*.yaml"
+set:
+  knowledgeFs.enabled: true
+  knowledgeFs.capability.signingKid: kid
+  knowledgeFs.capability.signingPrivateKey: test-private-key
+  knowledgeFs.capability.publicJwks: '{"keys":[]}'
+  knowledgeFs.durableDeletionHmacKey: test-hmac
+  vectorDB.useExternal: true
+
+tests:
+  - it: reads the shared selector and Qdrant client settings without importing other secrets
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: qdrant
+    asserts:
+      - contains:
+          path: &env spec.template.spec.containers[0].env
+          content: &selector
+            name: VECTOR_STORE
+            valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: VECTOR_STORE}}
+      - contains:
+          path: *env
+          content: {name: QDRANT_URL, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: QDRANT_URL}}}
+      - contains:
+          path: *env
+          content: {name: QDRANT_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: QDRANT_API_KEY}}}
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - notContains:
+          path: *env
+          content: {name: WEAVIATE_API_KEY}
+          any: true
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/shared-vectordb-config"]
+          pattern: '^[a-f0-9]{64}$'
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/shared-vectordb-secret"]
+          pattern: '^[a-f0-9]{64}$'
+
+  - it: uses the selected external Weaviate endpoint and key
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: weaviate
+    asserts:
+      - contains:
+          path: *env
+          content: *selector
+      - contains:
+          path: *env
+          content: {name: WEAVIATE_ENDPOINT, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: WEAVIATE_ENDPOINT}}}
+      - contains:
+          path: *env
+          content: {name: WEAVIATE_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: WEAVIATE_API_KEY}}}
+
+  - it: reads pgvector and TLS settings independently of the metadata database
+    set:
+      externalDatabase.host: metadata.internal
+      externalDatabase.user: metadata_user
+      externalDatabase.password: test-password
+      externalDatabase.databases.knowledge_fs: knowledge_meta
+      vectorDB.externalType: pgvector
+      vectorDB.externalPgvector.database: knowledge_vectors
+      vectorDB.externalPgvector.sslMode: verify-full
+      vectorDB.externalPgvector.pgBigm: true
+    asserts:
+      - equal:
+          path: data.PGVECTOR_DATABASE
+          value: knowledge_vectors
+        template: shared/vectordb/vectordb-config.yaml
+      - equal:
+          path: data.DATABASE_URL
+          value: postgresql://metadata_user:test-password@metadata.internal:5432/knowledge_meta?sslmode=require
+          decodeBase64: true
+        template: knowledge-fs/migrate-secret.yaml
+      - equal:
+          path: data.PGVECTOR_SSLMODE
+          value: verify-full
+        template: shared/vectordb/vectordb-config.yaml
+      - contains:
+          path: *env
+          content: *selector
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: {name: PGVECTOR_HOST, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: PGVECTOR_HOST}}}
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: {name: PGVECTOR_PASSWORD, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: PGVECTOR_PASSWORD}}}
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: {name: PGVECTOR_SSLMODE, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: PGVECTOR_SSLMODE}}}
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: {name: PGVECTOR_PG_BIGM, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: PGVECTOR_PG_BIGM}}}
+        template: knowledge-fs/deployment.yaml
+      - notContains:
+          path: *env
+          content: {name: PGVECTOR_PASSWORD}
+          any: true
+        template: knowledge-fs/migrate.yaml
+
+  - it: connects to self-managed Elasticsearch with the existing basic credentials
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: elasticsearch
+    asserts:
+      - contains:
+          path: *env
+          content: *selector
+      - contains:
+          path: *env
+          content: {name: ELASTICSEARCH_HOST, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: ELASTICSEARCH_HOST}}}
+      - contains:
+          path: *env
+          content: {name: ELASTICSEARCH_PASSWORD, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: ELASTICSEARCH_PASSWORD}}}
+      - notContains:
+          path: *env
+          content: {name: ELASTICSEARCH_API_KEY}
+          any: true
+
+  - it: uses only cloud endpoint and key for Elastic Cloud
+    set:
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.useCloud: true
+      vectorDB.externalElasticsearch.cloudUrl: https://elastic.example.test
+      vectorDB.externalElasticsearch.apiKey: test-api-key
+    asserts:
+      - equal:
+          path: data
+          value:
+            VECTOR_STORE: elasticsearch
+            ELASTICSEARCH_USE_CLOUD: "true"
+            ELASTICSEARCH_CLOUD_URL: https://elastic.example.test
+        template: shared/vectordb/vectordb-config.yaml
+      - equal:
+          path: data
+          value: {ELASTICSEARCH_API_KEY: dGVzdC1hcGkta2V5}
+        template: shared/vectordb/vectordb-secret.yaml
+      - contains:
+          path: *env
+          content: {name: ELASTICSEARCH_CLOUD_URL, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: ELASTICSEARCH_CLOUD_URL}}}
+        template: knowledge-fs/deployment.yaml
+      - contains:
+          path: *env
+          content: {name: ELASTICSEARCH_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: ELASTICSEARCH_API_KEY}}}
+        template: knowledge-fs/deployment.yaml
+      - notContains:
+          path: *env
+          content: {name: ELASTICSEARCH_PASSWORD}
+          any: true
+        template: knowledge-fs/deployment.yaml
+
+  - it: reads the Elastic Cloud key from the external secret store
+    set:
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.useCloud: true
+      vectorDB.externalElasticsearch.cloudUrl: https://elastic.example.test
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: vault
+    asserts:
+      - equal:
+          path: spec.target.template.data
+          value:
+            ELASTICSEARCH_API_KEY: '{{ index . "vectorDB.externalElasticsearch.apiKey" | default "" }}'
+        template: shared/vectordb/vectordb-secret-ext.yaml
+      - contains:
+          path: *env
+          content: {name: ELASTICSEARCH_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: ELASTICSEARCH_API_KEY}}}
+        template: knowledge-fs/deployment.yaml
+
+  - it: uses bundled Qdrant even when the inactive external type is different
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.useExternal: false
+      vectorDB.externalType: pgvector
+      qdrant.enabled: true
+    asserts:
+      - contains:
+          path: *env
+          content: *selector
+      - contains:
+          path: *env
+          content: {name: QDRANT_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: QDRANT_API_KEY}}}
+      - notContains:
+          path: *env
+          content: {name: PGVECTOR_PASSWORD}
+          any: true
+
+  - it: connects to bundled Weaviate without requiring an API key for anonymous access
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.useExternal: false
+      weaviate.enabled: true
+      weaviate.service.type: ClusterIP
+      weaviate.service.name: weaviate
+      weaviate.authentication.apikey.enabled: false
+    asserts:
+      - contains:
+          path: *env
+          content: {name: WEAVIATE_ENDPOINT, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: WEAVIATE_ENDPOINT}}}
+      - notContains:
+          path: *env
+          content: {name: WEAVIATE_API_KEY}
+          any: true
+
+  - it: avoids passing credentials for a provider without a native KnowledgeFS client
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: milvus
+    asserts:
+      - notContains:
+          path: *env
+          content: {name: VECTOR_STORE}
+          any: true
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/shared-vectordb-secret"]
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+
+  - it: preserves manually configured runtime overrides without duplicate names
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: qdrant
+      knowledgeFs.extraEnv:
+        - name: QDRANT_URL
+          value: https://sidecar.example
+    asserts:
+      - contains:
+          path: *env
+          content: {name: QDRANT_URL, value: https://sidecar.example}
+      - notContains:
+          path: *env
+          content: {name: QDRANT_URL, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: QDRANT_URL}}}
+      - contains:
+          path: *env
+          content: *selector
+
+  - it: resolves the internal HTTP service for the bundled Weaviate service type and port
+    set:
+      vectorDB.useExternal: false
+      weaviate.enabled: true
+      weaviate.service.type: LoadBalancer
+      weaviate.service.name: w
+      weaviate.service.ports:
+        - {name: http, port: 8800}
+    asserts:
+      - equal:
+          path: data.WEAVIATE_ENDPOINT
+          value: http://w:8800
+        template: shared/vectordb/vectordb-config.yaml
+      - contains:
+          path: *env
+          content: {name: WEAVIATE_ENDPOINT, valueFrom: {configMapKeyRef: {name: dify-shared-vectordb-config, key: WEAVIATE_ENDPOINT}}}
+        template: knowledge-fs/deployment.yaml
+
+  - it: uses the bundled Weaviate key in ExternalSecret when externalType is unrelated
+    set:
+      vectorDB.useExternal: false
+      vectorDB.externalType: qdrant
+      weaviate.enabled: true
+      weaviate.authentication.apikey.enabled: true
+      weaviate.service.type: ClusterIP
+      weaviate.service.name: weaviate
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: vault
+    asserts:
+      - equal:
+          path: spec.target.template.data
+          value:
+            WEAVIATE_API_KEY: '{{ index . "weaviate.authentication.apikey.allowed_keys" | default "" }}'
+        template: shared/vectordb/vectordb-secret-ext.yaml
+      - contains:
+          path: *env
+          content: {name: WEAVIATE_API_KEY, valueFrom: {secretKeyRef: {name: dify-shared-vectordb-secret, key: WEAVIATE_API_KEY}}}
+        template: knowledge-fs/deployment.yaml
+
+  - it: refuses an insecure or unsupported pgvector TLS alias
+    template: shared/vectordb/vectordb-config.yaml
+    set:
+      vectorDB.externalType: pgvector
+      vectorDB.externalPgvector.sslMode: require
+    asserts:
+      - failedTemplate:
+          errorMessage: vectorDB.externalPgvector.sslMode must be disable or verify-full
+
+  - it: requires a cloud key when the regular chart Secret is used
+    template: shared/vectordb/vectordb-secret.yaml
+    set:
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.useCloud: true
+      vectorDB.externalElasticsearch.cloudUrl: https://elastic.example.test
+    asserts:
+      - failedTemplate:
+          errorMessage: vectorDB.externalElasticsearch.apiKey is required for Elastic Cloud
+
+  - it: preserves an existing explicit selector without mixing other client settings
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.externalType: qdrant
+      knowledgeFs.extraEnv:
+        - {name: VECTOR_STORE, value: ""}
+    asserts:
+      - contains:
+          path: *env
+          content: {name: VECTOR_STORE, value: ""}
+      - notContains:
+          path: *env
+          content: {name: QDRANT_API_KEY}
+          any: true
+
+  - it: does not inject a selector when no bundled store has been enabled
+    template: knowledge-fs/deployment.yaml
+    set:
+      vectorDB.useExternal: false
+    asserts:
+      - notContains:
+          path: *env
+          content: {name: VECTOR_STORE}
+          any: true
+
+  - it: reuses the existing Qdrant remote key for the bundled service
+    template: shared/vectordb/vectordb-secret-ext.yaml
+    set:
+      vectorDB.useExternal: false
+      vectorDB.externalType: pgvector
+      qdrant.enabled: true
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: vault
+    asserts:
+      - equal:
+          path: spec.target.template.data
+          value:
+            QDRANT_API_KEY: '{{ index . "vectorDB.externalQdrant.apiKey" | default "" }}'
+
+  - it: requires the cloud URL when cloud mode is selected
+    template: shared/vectordb/vectordb-config.yaml
+    set:
+      vectorDB.externalType: elasticsearch
+      vectorDB.externalElasticsearch.useCloud: true
+      vectorDB.externalElasticsearch.apiKey: test-key
+    asserts:
+      - failedTemplate:
+          errorMessage: vectorDB.externalElasticsearch.cloudUrl is required for Elastic Cloud
+
+  - it: uses the Pod port for a headless Weaviate service
+    template: shared/vectordb/vectordb-config.yaml
+    set:
+      vectorDB.useExternal: false
+      weaviate.enabled: true
+      weaviate.service.name: w
+      weaviate.service.type: ClusterIP
+      weaviate.service.clusterIP: None
+    asserts:
+      - equal:
+          path: data.WEAVIATE_ENDPOINT
+          value: http://w:8080
+
+  - it: follows a customized bundled Qdrant Service name and HTTP port
+    template: shared/vectordb/vectordb-config.yaml
+    set:
+      vectorDB.useExternal: false
+      qdrant.enabled: true
+      qdrant.fullnameOverride: local-vectors
+      qdrant.service.ports:
+        - {name: grpc, port: 6334, targetPort: 6334}
+        - {name: http, port: 7333, targetPort: 6333}
+    asserts:
+      - equal:
+          path: data.QDRANT_URL
+          value: http://local-vectors:7333

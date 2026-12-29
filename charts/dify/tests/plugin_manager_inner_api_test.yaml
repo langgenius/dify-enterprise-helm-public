@@ -1,0 +1,38 @@
+suite: Plugin Manager Dify Inner API
+release:
+  name: my-release
+  namespace: dify-system
+templates:
+  - plugin/plugin-manager-config.yaml
+  - plugin/plugin-manager-secret.yaml
+  - plugin/plugin-manager-secret-ext.yaml
+
+tests:
+  - it: resolves the Dify API service in the release namespace and keeps its key in the Secret
+    set:
+      plugin_manager.enabled: true
+      global.externalSecret.enabled: false
+      global.innerApiKey: test-inner-key
+    asserts:
+      - template: plugin/plugin-manager-config.yaml
+        equal:
+          path: data.DIFY_ENDPOINT
+          value: "http://my-release-dify-api-svc.dify-system.svc:5001"
+      - template: plugin/plugin-manager-config.yaml
+        isNull:
+          path: data.DIFY_INNER_API_KEY
+      - template: plugin/plugin-manager-secret.yaml
+        equal:
+          path: data.DIFY_INNER_API_KEY
+          value: "dGVzdC1pbm5lci1rZXk="
+
+  - it: uses the same inner API key from the external secret store
+    set:
+      plugin_manager.enabled: true
+      global.externalSecret.enabled: true
+      global.externalSecret.secretStoreRef.name: my-store
+    asserts:
+      - template: plugin/plugin-manager-secret-ext.yaml
+        equal:
+          path: spec.target.template.data.DIFY_INNER_API_KEY
+          value: '{{ index . "global.innerApiKey" | default "" }}'

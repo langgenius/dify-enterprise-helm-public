@@ -1,0 +1,759 @@
+suite: Enterprise Service Configuration Tests
+release:
+  name: my-release
+  namespace: dify-system
+templates:
+  - enterprise/enterprise-config.yaml
+  - enterprise/enterprise-secret.yaml
+  - enterprise/enterprise-deployment.yaml
+  - enterprise/enterprise-svc.yaml
+  - enterprise/enterprise-audit-config.yaml
+  - enterprise/enterprise-audit-secret.yaml
+  - enterprise/enteprise-audit-deployment.yaml
+  - enterprise/enterprise-audit-svc.yaml
+  - enterprise/enterprise-collector-config.yaml
+  - enterprise/enterprise-collector-secret.yaml
+  - enterprise/enterprise-collector-deployment.yaml
+  - enterprise/enterprise-collector-svc.yaml
+  - enterprise/enterprise-rbac-config.yaml
+  - enterprise/enterprise-rbac-secret.yaml
+  - enterprise/enterprise-rbac-deployment.yaml
+  - enterprise/enterprise-rbac-svc.yaml
+  - enterprise/enterprise-frontend-config.yaml
+  - enterprise/enterprise-frontend-deployment.yaml
+  - enterprise/enterprise-frontend-svc.yaml
+  - enterprise/enterprise-service-account.yaml
+  - shared/redis/redis-config.yaml
+  - shared/redis/redis-secret.yaml
+  - shared/storage/storage-config.yaml
+  - shared/storage/storage-secret.yaml
+
+tests:
+  # ── Enterprise Main ConfigMap ───────────────────────────────────
+  - it: should render enterprise ConfigMap with internal PostgreSQL
+    set:
+      enterprise.enabled: true
+      global.consoleWebDomain: console.example.com
+      global.consoleApiDomain: console.example.com
+      global.appWebDomain: app.example.com
+      global.appApiDomain: app.example.com
+      global.enterpriseDomain: enterprise.example.com
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DB_ENGINE
+          value: "postgres"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DIFY_DB_NAME
+          value: "dify"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.ENTERPRISE_DB_NAME
+          value: "enterprise"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_DEPLOY_CLUSTER_ROLE_ENABLED
+          value: "false"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.PLUGIN_MANAGER_HTTP_ADDR
+          value: "http://my-release-dify-plugin-manager-svc.dify-system.svc:8084"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.PLUGIN_MANAGER_GRPC_ADDR
+          value: "my-release-dify-plugin-manager-svc.dify-system.svc:9084"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_PLUGIN_DAEMON_ENDPOINT
+          value: "http://my-release-dify-plugin-daemon-svc.dify-system.svc:5002"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_CODE_EXECUTION_ENDPOINT
+          value: "http://my-release-dify-sandbox-svc.dify-system.svc:8194"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DIFY_ENDPOINT
+          value: "http://my-release-dify-api-svc.dify-system.svc:5001"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_CONTROL_ENDPOINT
+          value: "grpc://my-release-dify-enterprise-svc.dify-system.svc:9000"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_WORKER_POOL_SIZE
+          value: "0"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.SSRF_PROXY_HTTP_URL
+          value: "http://my-release-dify-ssrf-proxy-svc.dify-system.svc:3128"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.SSRF_PROXY_HTTPS_URL
+          value: "http://my-release-dify-ssrf-proxy-svc.dify-system.svc:3128"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_RECONCILE_INTERVAL_SEC
+          value: "10"
+
+  - it: should render enterprise ConfigMap with external PostgreSQL
+    set:
+      enterprise.enabled: true
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DB_ENGINE
+          value: "postgres"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "pg.example.com"
+
+  - it: should render enterprise ConfigMap with MySQL
+    set:
+      enterprise.enabled: true
+      externalDatabase.enabled: true
+      externalDatabase.engine: mysql
+      externalDatabase.host: mysql.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DB_ENGINE
+          value: "mysql"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "mysql.example.com"
+
+  # ── Enterprise Secret ───────────────────────────────────────────
+  - it: should render enterprise Secret
+    set:
+      enterprise.enabled: true
+      global.appSecretKey: app-secret-key
+      enterprise.appSecretKey: ent-secret-key
+      enterprise.adminAPIsSecretKeySalt: salt123
+    asserts:
+      - template: enterprise/enterprise-secret.yaml
+        isKind:
+          of: Secret
+      - template: enterprise/enterprise-secret.yaml
+        equal:
+          path: data.DIFY_SECRET_KEY
+          value: "YXBwLXNlY3JldC1rZXk="
+      - template: enterprise/enterprise-secret.yaml
+        equal:
+          path: data.DASHBOARD_JWT_SECRET_KEY
+          value: "ZW50LXNlY3JldC1rZXk="
+      - template: enterprise/enterprise-secret.yaml
+        equal:
+          path: data.ENTERPRISE_SECRET_KEY_SALT
+          value: "c2FsdDEyMw=="
+
+  - it: should point app runners at the enterprise collector when otel is enabled
+    set:
+      enterprise.enabled: true
+      global.otel.enabled: true
+      global.innerApiKey: test-inner-key
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_OTEL_ENDPOINT
+          value: "http://my-release-dify-enterprise-collector-svc.dify-system.svc:4317"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_RUNNER_OTEL_PROTOCOL
+          value: "grpc"
+      - template: enterprise/enterprise-secret.yaml
+        equal:
+          path: data.APP_RUNNER_OTLP_AUTH
+          value: "QmVhcmVyIHRlc3QtaW5uZXIta2V5"
+      - template: enterprise/enterprise-deployment.yaml
+        isNull:
+          path: spec.template.spec.containers[0].env[1]
+
+  - it: should not configure app runner otel when global otel is disabled
+    set:
+      enterprise.enabled: true
+      global.otel.enabled: false
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        isNull:
+          path: data.APP_RUNNER_OTEL_ENDPOINT
+      - template: enterprise/enterprise-secret.yaml
+        isNull:
+          path: data.APP_RUNNER_OTLP_AUTH
+
+  # ── Enterprise Deployment ───────────────────────────────────────
+  - it: should render enterprise Deployment
+    set:
+      enterprise.enabled: true
+      enterprise.replicas: 3
+      enterprise.image.tag: "1.5.0"
+    asserts:
+      - template: enterprise/enterprise-deployment.yaml
+        isKind:
+          of: Deployment
+      - template: enterprise/enterprise-deployment.yaml
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise
+      - template: enterprise/enterprise-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 3
+      - template: enterprise/enterprise-deployment.yaml
+        matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: "1\\.5\\.0"
+
+  # ── Enterprise Service ──────────────────────────────────────────
+  - it: should render enterprise Service
+    set:
+      enterprise.enabled: true
+    asserts:
+      - template: enterprise/enterprise-svc.yaml
+        isKind:
+          of: Service
+      - template: enterprise/enterprise-svc.yaml
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-svc
+      - template: enterprise/enterprise-svc.yaml
+        equal:
+          path: spec.ports[0].port
+          value: 8082
+      - template: enterprise/enterprise-svc.yaml
+        equal:
+          path: spec.ports[1].port
+          value: 9000
+      - template: enterprise/enterprise-svc.yaml
+        equal:
+          path: spec.type
+          value: ClusterIP
+
+  # ── Enterprise Audit ────────────────────────────────────────────
+  - it: should render audit ConfigMap
+    set:
+      enterpriseAudit.enabled: true
+      persistence.type: s3
+      persistence.s3.bucketName: audit-bucket
+      persistence.s3.region: us-east-1
+    asserts:
+      - template: enterprise/enterprise-audit-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.DIFY_DB_NAME
+          value: "dify"
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.ENTERPRISE_DB_NAME
+          value: "enterprise"
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.AUDIT_DB_NAME
+          value: "audit"
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.STORAGE_TYPE
+          value: "s3"
+
+  - it: should render audit Secret with per-DB passwords
+    set:
+      enterpriseAudit.enabled: true
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: global_user
+      externalDatabase.password: global_pass
+      externalDatabase.databaseCredentials.dify.password: dify_pass
+      externalDatabase.databaseCredentials.enterprise.password: enterprise_pass
+      externalDatabase.databaseCredentials.audit.password: audit_pass
+      enterprise.appSecretKey: dash-secret
+      persistence.type: s3
+      persistence.s3.bucketName: test-bucket
+    asserts:
+      - template: enterprise/enterprise-audit-secret.yaml
+        isKind:
+          of: Secret
+      - template: enterprise/enterprise-audit-secret.yaml
+        equal:
+          path: data.DIFY_DB_PASS
+          value: "ZGlmeV9wYXNz"
+      - template: enterprise/enterprise-audit-secret.yaml
+        equal:
+          path: data.ENTERPRISE_DB_PASS
+          value: "ZW50ZXJwcmlzZV9wYXNz"
+      - template: enterprise/enterprise-audit-secret.yaml
+        equal:
+          path: data.AUDIT_DB_PASS
+          value: "YXVkaXRfcGFzcw=="
+
+  # ── Enterprise Collector ────────────────────────────────────────
+  - it: should keep the collector Redis DSN in a Secret, not its ConfigMap
+    set:
+      enterpriseCollector.enabled: true
+      enterpriseCollector.extraConfig: ""
+      externalRedis.enabled: false
+      redis.enabled: true
+      redis.global.redis.password: dify123456
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        equal:
+          path: data.ENTERPRISE_DB_NAME
+          value: "enterprise"
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        isNull:
+          path: data.REDIS_DSN
+      # redis://:dify123456@my-release-redis-master:6379/0
+      - template: enterprise/enterprise-collector-secret.yaml
+        equal:
+          path: data.REDIS_DSN
+          value: cmVkaXM6Ly86ZGlmeTEyMzQ1NkBteS1yZWxlYXNlLXJlZGlzLW1hc3Rlcjo2Mzc5LzA=
+
+  # ── Enterprise RBAC ─────────────────────────────────────────────
+  - it: should render rbac ConfigMap
+    set:
+      enterpriseRbac.enabled: true
+      externalDatabase.enabled: true
+      externalDatabase.engine: mysql
+      externalDatabase.host: mysql.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+    asserts:
+      - template: enterprise/enterprise-rbac-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-rbac-config.yaml
+        equal:
+          path: data.DB_ENGINE
+          value: "mysql"
+      - template: enterprise/enterprise-rbac-config.yaml
+        equal:
+          path: data.DB_HOST
+          value: "mysql.example.com"
+      - template: enterprise/enterprise-rbac-config.yaml
+        equal:
+          path: data.ENTERPRISE_DB_NAME
+          value: "enterprise"
+
+  # ── Enterprise Frontend ─────────────────────────────────────────
+  - it: should render frontend ConfigMap
+    set:
+      enterpriseFrontend.enabled: true
+      global.enterpriseDomain: enterprise.example.com
+      global.marketplace.enabled: true
+      global.marketplace.apiUrl: "https://marketplace.dify.ai"
+    asserts:
+      - template: enterprise/enterprise-frontend-config.yaml
+        isKind:
+          of: ConfigMap
+      - template: enterprise/enterprise-frontend-config.yaml
+        matchRegex:
+          path: data.API_URL
+          pattern: "enterprise\\.example\\.com"
+      - template: enterprise/enterprise-frontend-config.yaml
+        equal:
+          path: data.MARKETPLACE_ENABLED
+          value: "true"
+      - template: enterprise/enterprise-frontend-config.yaml
+        equal:
+          path: data.RBAC_ENABLED
+          value: "true"
+
+  - it: should pass the disabled RBAC setting to the frontend
+    set:
+      enterpriseFrontend.enabled: true
+      enterpriseRbac.enabled: false
+    asserts:
+      - template: enterprise/enterprise-frontend-config.yaml
+        equal:
+          path: data.RBAC_ENABLED
+          value: "false"
+      - template: enterprise/enterprise-rbac-deployment.yaml
+        hasDocuments:
+          count: 0
+
+  - it: should render frontend Deployment
+    set:
+      enterpriseFrontend.enabled: true
+      enterpriseFrontend.replicas: 2
+      enterpriseFrontend.image.tag: "1.4.0"
+    asserts:
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        isKind:
+          of: Deployment
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-frontend
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 2
+
+  - it: should scale frontend and enterprise Deployments independently
+    set:
+      enterprise.enabled: true
+      enterpriseFrontend.enabled: true
+      enterprise.replicas: 1
+      enterpriseFrontend.replicas: 3
+    asserts:
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 3
+      - template: enterprise/enterprise-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 1
+
+  - it: should fall back to enterprise.replicas when frontend replicas is unset
+    set:
+      enterpriseFrontend.enabled: true
+      enterprise.replicas: 3
+    asserts:
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 3
+
+  - it: should keep an explicit frontend replica count of zero
+    set:
+      enterpriseFrontend.enabled: true
+      enterprise.replicas: 2
+      enterpriseFrontend.replicas: 0
+    asserts:
+      - template: enterprise/enterprise-frontend-deployment.yaml
+        equal:
+          path: spec.replicas
+          value: 0
+
+  # ── Enterprise: Disabled state ──────────────────────────────────
+  - it: should grant App Deploy access only in the release namespace by default
+    set:
+      enterprise.enabled: true
+      enterprise.serviceAccountName: custom-enterprise
+    asserts:
+      - template: enterprise/enterprise-service-account.yaml
+        hasDocuments:
+          count: 3
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 0
+        equal:
+          path: metadata.name
+          value: custom-enterprise
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        isKind:
+          of: Role
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-role
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        equal:
+          path: metadata.namespace
+          value: dify-system
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        equal:
+          path: rules
+          value:
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["create", "get", "list", "patch", "delete"]
+            - apiGroups: [""]
+              resources: ["services", "configmaps"]
+              verbs: ["create", "get", "list", "patch", "delete"]
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["create", "get", "list", "patch", "update", "delete"]
+            - apiGroups: [""]
+              resources: ["namespaces"]
+              resourceNames: ["dify-system"]
+              verbs: ["get"]
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        isKind:
+          of: RoleBinding
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-rolebinding
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: metadata.namespace
+          value: dify-system
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: roleRef.kind
+          value: Role
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: roleRef.name
+          value: my-release-dify-enterprise-role
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: subjects[0]
+          value:
+            kind: ServiceAccount
+            name: custom-enterprise
+            namespace: dify-system
+      - template: enterprise/enterprise-deployment.yaml
+        equal:
+          path: spec.template.spec.serviceAccountName
+          value: custom-enterprise
+
+  - it: should grant App Deploy cluster-wide access only when explicitly enabled
+    set:
+      enterprise.enabled: true
+      enterprise.appDeploy.clusterRole.enabled: true
+      enterprise.serviceAccountName: custom-enterprise
+    asserts:
+      - template: enterprise/enterprise-service-account.yaml
+        hasDocuments:
+          count: 3
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        isKind:
+          of: ClusterRole
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-clusterrole
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 1
+        equal:
+          path: rules
+          value:
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["create", "get", "list", "patch", "delete"]
+            - apiGroups: [""]
+              resources: ["services", "configmaps"]
+              verbs: ["create", "get", "list", "patch", "delete"]
+            - apiGroups: [""]
+              resources: ["secrets"]
+              verbs: ["create", "get", "list", "patch", "update", "delete"]
+            - apiGroups: [""]
+              resources: ["namespaces"]
+              verbs: ["get", "list", "watch"]
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        isKind:
+          of: ClusterRoleBinding
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: metadata.name
+          value: my-release-dify-enterprise-clusterrolebinding
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: roleRef.kind
+          value: ClusterRole
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: roleRef.name
+          value: my-release-dify-enterprise-clusterrole
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 2
+        equal:
+          path: subjects[0]
+          value:
+            kind: ServiceAccount
+            name: custom-enterprise
+            namespace: dify-system
+      - template: enterprise/enterprise-service-account.yaml
+        documentIndex: 0
+        equal:
+          path: metadata.name
+          value: custom-enterprise
+      - template: enterprise/enterprise-deployment.yaml
+        equal:
+          path: spec.template.spec.serviceAccountName
+          value: custom-enterprise
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.APP_DEPLOY_CLUSTER_ROLE_ENABLED
+          value: "true"
+
+  - it: should not render enterprise when disabled
+    set:
+      enterprise.enabled: false
+      enterpriseAudit.enabled: false
+      enterpriseCollector.enabled: false
+      enterpriseCollector.extraConfig: ""
+      enterpriseRbac.enabled: false
+      enterpriseFrontend.enabled: false
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-secret.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-deployment.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-audit-config.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-collector-config.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-rbac-config.yaml
+        hasDocuments:
+          count: 0
+      - template: enterprise/enterprise-frontend-config.yaml
+        hasDocuments:
+          count: 0
+
+  # ── Enterprise: License & SSO Config ────────────────────────────
+  - it: should set license mode and server
+    set:
+      enterprise.enabled: true
+      enterprise.licenseMode: online
+      enterprise.licenseServer: "https://license.dify.ai"
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.ENTERPRISE_LICENSE_MODE
+          value: "online"
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.ENTERPRISE_LICENSE_SERVER
+          value: "https://license.dify.ai"
+
+  - it: should set RBAC_ENABLED when enterpriseRbac is enabled
+    set:
+      enterprise.enabled: true
+      enterpriseRbac.enabled: true
+    asserts:
+      - template: enterprise/enterprise-config.yaml
+        equal:
+          path: data.RBAC_ENABLED
+          value: "true"
+
+  # ── Audit Scheduler Config ──────────────────────────────────────
+  - it: should set audit scheduler configuration
+    set:
+      enterpriseAudit.enabled: true
+      persistence.type: s3
+      persistence.s3.bucketName: test-bucket
+      persistence.s3.region: us-east-1
+      enterpriseAudit.scheduler.solidifyCheckCron: "0 */6 * * *"
+      enterpriseAudit.scheduler.solidifyDelayDays: "90"
+    asserts:
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.OSS_SOLIDIFY_CRON
+          value: "0 */6 * * *"
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.OSS_MIGRATION_DELAY_DAYS
+          value: "90"
+
+  - it: should wire audit OTel collector endpoint and inner API key when collector is enabled
+    set:
+      enterpriseAudit.enabled: true
+      enterpriseCollector.enabled: true
+      global.innerApiKey: "test-inner-key"
+    asserts:
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.AUDIT_OTEL_ENDPOINT
+          value: "http://my-release-dify-enterprise-collector-svc:4317"
+      - template: enterprise/enterprise-audit-config.yaml
+        equal:
+          path: data.AUDIT_OTEL_PROTOCOL
+          value: "grpc"
+      - template: enterprise/enterprise-audit-secret.yaml
+        equal:
+          path: data.DIFY_INNER_API_KEY
+          value: "dGVzdC1pbm5lci1rZXk="
+
+  - it: should omit audit OTel collector endpoint when collector is disabled
+    set:
+      enterpriseAudit.enabled: true
+      enterpriseCollector.enabled: false
+    asserts:
+      - template: enterprise/enterprise-audit-config.yaml
+        isNull:
+          path: data.AUDIT_OTEL_ENDPOINT
+
+  # ── Collector Queue Sizes ───────────────────────────────────────
+  - it: should set collector queue sizes
+    set:
+      enterpriseCollector.enabled: true
+      enterpriseCollector.extraConfig: ""
+      externalDatabase.enabled: true
+      externalDatabase.engine: postgres
+      externalDatabase.host: pg.example.com
+      externalDatabase.user: dify
+      externalDatabase.password: dify123456
+      enterpriseCollector.sendingQueues.trace.size: 128
+      enterpriseCollector.sendingQueues.metric.size: 512
+      enterpriseCollector.sendingQueues.log.size: 384
+    asserts:
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        equal:
+          path: data.TRACE_SENDING_QUEUE_SIZE
+          value: "128"
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        equal:
+          path: data.METRIC_SENDING_QUEUE_SIZE
+          value: "512"
+      - template: enterprise/enterprise-collector-config.yaml
+        documentIndex: 0
+        equal:
+          path: data.LOG_SENDING_QUEUE_SIZE
+          value: "384"

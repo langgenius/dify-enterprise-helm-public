@@ -1,0 +1,110 @@
+# Common (non-secret) feature toggles shared by BOTH the plain-Secret render
+# and the ExternalSecret render. Secret literals and the externalSecret toggle
+# are injected separately via --set (see secrets_test.go), so this file stays
+# a pure, static values overlay.
+#
+# The test only ever applies the rendered Secret / ExternalSecret documents to
+# the cluster -- Deployments/StatefulSets are never sent. replicas are pinned
+# to 0 defensively so that `helm template` against this file by hand (for
+# debugging) never triggers image pulls.
+global:
+  edition: "SELF_HOSTED"
+  useTLS: false
+  dbMigrationEnabled: true
+  integrations:
+    notion:
+      integrationType: "internal"
+
+api:
+  enabled: true
+  replicas: 0
+
+worker:
+  enabled: true
+  replicas: 0
+workerBeat:
+  enabled: true
+
+agentBackend:
+  enabled: true
+  replicas: 0
+sandboxGateway:
+  enabled: false
+
+sandbox:
+  enabled: true
+  replicas: 0
+
+plugin_daemon:
+  enabled: true
+  replicas: 0
+plugin_manager:
+  enabled: true
+  replicas: 0
+plugin_connector:
+  replicas: 0
+plugin_controller:
+  replicas: 0
+
+enterprise:
+  enabled: true
+  replicas: 0
+  appRunner:
+    otel:
+      enabled: true
+      endpoint: "http://dify-it-enterprise-collector-svc:4317"
+      deploymentEnvironment: integration-test
+enterpriseAudit:
+  enabled: true
+  replicas: 0
+enterpriseCollector:
+  enabled: true
+  replicas: 0
+enterpriseRbac:
+  enabled: true
+  replicas: 0
+
+mail:
+  type: "resend"
+
+persistence:
+  type: "s3"
+  s3:
+    endpoint: "https://s3.internal.example"
+    region: "us-east-1"
+    bucketName: "it-bucket"
+    useAwsManagedIam: false
+
+externalDatabase:
+  enabled: true
+  engine: "postgres"
+  host: "pg.internal.example"
+  port: 5432
+  user: "dify"
+  databases:
+    dify: "dify"
+    plugin_daemon: "dify_plugin_daemon"
+    enterprise: "enterprise"
+    audit: "audit"
+  databaseCredentials:
+    dify:
+      user: "dify"
+    enterprise:
+      user: "dify"
+    audit:
+      user: "dify"
+    plugin_daemon:
+      user: "dify"
+
+externalRedis:
+  enabled: true
+  host: "redis.internal.example"
+  port: 6379
+  username: ""
+  useSSL: false
+
+vectorDB:
+  useExternal: true
+  externalType: "qdrant"
+  externalQdrant:
+    endpoint: "http://qdrant.internal.example:6333/"

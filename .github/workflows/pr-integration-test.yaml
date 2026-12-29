@@ -1,0 +1,54 @@
+name: Integration Test
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "charts/dify/templates/**"
+      - "charts/dify/values.yaml"
+      - "tests/**"
+  workflow_dispatch: {}
+
+env:
+  HELM_VERSION: v3.19.0
+  KIND_VERSION: v0.29.0
+
+jobs:
+  integration-test:
+    name: Integration Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: test/integration/go.mod
+          cache-dependency-path: test/integration/go.sum
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          version: ${{ env.KIND_VERSION }}
+          wait: 90s
+
+      - name: Configure Helm repositories
+        run: |
+          helm repo add bitnami https://charts.bitnami.com/bitnami
+          helm repo add weaviate https://weaviate.github.io/weaviate-helm
+          helm repo add qdrant https://qdrant.github.io/qdrant-helm
+          helm repo add external-secrets https://charts.external-secrets.io
+          helm repo update
+
+      - name: Run integration test
+        run: make test-integration

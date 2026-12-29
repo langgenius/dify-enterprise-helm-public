@@ -1,0 +1,43 @@
+name: Helm Docs Check
+
+on:
+  pull_request:
+    paths:
+      - 'charts/dify/values.yaml'
+      - 'charts/dify/Chart.yaml'
+      - 'charts/dify/README.md'
+      - 'charts/dify/README.md.gotmpl'
+      - '.github/workflows/helm-docs.yaml'
+
+jobs:
+  helm-docs:
+    name: Verify README.md is up to date
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          # The push below uses the default GITHUB_TOKEN. GitHub still creates
+          # pull_request (synchronize) runs for it, but in an approval-required
+          # state: someone with write access must click "Approve workflows to
+          # run" on the PR so pr-test.yaml etc. run against the autofix commit.
+
+      - name: Run helm-docs
+        uses: docker://jnorwood/helm-docs:latest
+        with:
+          args: --chart-search-root charts/dify
+
+      - name: Commit updated README.md if needed
+        run: |
+          if git diff --exit-code charts/dify/README.md; then
+            echo "README.md is up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add charts/dify/README.md
+          git commit -m "chore: auto-update charts/dify/README.md"
+          git push

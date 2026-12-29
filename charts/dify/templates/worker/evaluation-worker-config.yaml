@@ -1,0 +1,14 @@
+{{- if eq .Values.evaluation.enabled true }}
+{{- $worker := .Values.evaluation.worker | default dict }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dify.fullname" . }}-evaluation-worker-config
+data:
+  CELERY_QUEUES: "evaluation"
+  CELERY_WORKER_QUEUES: "evaluation"
+  CELERY_WORKER_POOL: "prefork"
+  CELERY_WORKER_AMOUNT: {{ $worker.celeryWorkerAmount | default 2 | quote }}
+  SQLALCHEMY_POOL_SIZE: {{ ($worker.db).poolSize | default 250 | quote }}
+  SQLALCHEMY_POOL_RECYCLE: {{ ($worker.db).poolRecycle | default 3600 | quote }}
+{{- end }}

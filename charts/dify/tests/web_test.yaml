@@ -1,0 +1,46 @@
+suite: Web Feature Configuration Tests
+release:
+  name: my-release
+  namespace: default
+templates:
+  - web/web-config.yaml
+
+tests:
+  - it: should configure web feature defaults
+    templates:
+      - web/web-config.yaml
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            NEXT_PUBLIC_ENABLE_AGENT_V2: "true"
+            NEXT_PUBLIC_ENABLE_AGENT_V2_IN_CHATFLOW: "false"
+            MARKDOWN_FORM_FIELD_NAME_EXTRA_CHARS: ""
+            MARKDOWN_FORM_FIELD_NAME_MAX_LENGTH: "128"
+      - notExists:
+          path: data.EDITION
+
+  - it: should honor Chatflow and Markdown form settings
+    templates:
+      - web/web-config.yaml
+    set:
+      web.enableAgentV2InChatflow: true
+      web.markdownFormFieldNameExtraChars: "()!*&（）"
+      web.markdownFormFieldNameMaxLength: 256
+    asserts:
+      - isSubset:
+          path: data
+          content:
+            NEXT_PUBLIC_ENABLE_AGENT_V2_IN_CHATFLOW: "true"
+            MARKDOWN_FORM_FIELD_NAME_EXTRA_CHARS: "()!*&（）"
+            MARKDOWN_FORM_FIELD_NAME_MAX_LENGTH: "256"
+
+  - it: should explicitly disable Agent V2 when Agent Backend is disabled
+    templates:
+      - web/web-config.yaml
+    set:
+      agentBackend.enabled: false
+    asserts:
+      - equal:
+          path: data.NEXT_PUBLIC_ENABLE_AGENT_V2
+          value: "false"

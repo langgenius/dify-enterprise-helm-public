@@ -1,0 +1,25 @@
+{{- define "dify.additionalWorkerConfigMaps" -}}
+{{- $ := .root -}}
+{{- range .workers }}
+{{- if .enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dify.fullname" $ }}-{{ .name }}-config
+data:
+  CELERY_QUEUES: {{ .celeryQueues | quote }}
+  CELERY_WORKER_QUEUES: {{ .celeryQueues | quote }}
+  CELERY_WORKER_AMOUNT: {{ .celeryWorkerAmount | default 1 | quote }}
+  SQLALCHEMY_POOL_SIZE: {{ (.db).poolSize | default 250 | quote }}
+  SQLALCHEMY_POOL_RECYCLE: {{ (.db).poolRecycle | default 3600 | quote }}
+  {{- if (.sentry).enabled }}
+  SENTRY_DSN: {{ .sentry.dsn | quote }}
+  SENTRY_TRACES_SAMPLE_RATE: {{ .sentry.tracesSampleRate | default "1.0" | quote }}
+  SENTRY_PROFILES_SAMPLE_RATE: {{ .sentry.profilesSampleRate | default "1.0" | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{ end -}}
+
+{{- include "dify.additionalWorkerConfigMaps" (dict "root" . "workers" (include "dify.additionalWorkers" . | fromJsonArray)) -}}
