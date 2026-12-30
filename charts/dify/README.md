@@ -1,6 +1,6 @@
 # dify
 
-Release https://langgenius.github.io/dify-enterprise-legacy-helm/
+Release https://langgenius.github.io/dify-helm/
 
 ## Requirements
 
