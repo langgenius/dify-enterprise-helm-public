@@ -20,7 +20,7 @@
 
 ## 使用与发布
 
-参阅 [Chart 配置参考](charts/dify/README.md) 和 [发布记录](https://langgenius.github.io/dify-enterprise-legacy-helm/)。
+参阅 [Chart 配置参考](charts/dify/README.md) 和 [发布记录](https://langgenius.github.io/dify-helm/)。
 
 1. 创建 `release/<version>` 分支，例如 `release/0.1.0`。
 2. 更新 [Chart.yaml](charts/dify/Chart.yaml)。`version` 遵循 SemVer，`appVersion` 对应 Dify 社区版版本。

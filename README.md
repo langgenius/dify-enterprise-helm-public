@@ -20,7 +20,7 @@ The license text governs. Separate component licenses and existing service contr
 
 ## Usage and releases
 
-See the [chart reference](charts/dify/README.md) and [releases](https://langgenius.github.io/dify-enterprise-legacy-helm/).
+See the [chart reference](charts/dify/README.md) and [releases](https://langgenius.github.io/dify-helm/).
 
 1. Create a branch named `release/<version>`, for example `release/0.1.0`.
 2. Update [Chart.yaml](charts/dify/Chart.yaml). Use SemVer for `version` and the Dify Community version for `appVersion`.
